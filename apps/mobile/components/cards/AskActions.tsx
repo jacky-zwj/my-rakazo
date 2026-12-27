@@ -9,6 +9,7 @@ import {
   resolveAskChoice,
   toggleAskChoice,
 } from "@rakazo/core";
+import { phoneTakeoverActionLabel } from "@rakazo/i18n/approval-action";
 import { routineApprovalActionLabel } from "@rakazo/i18n/routine-approval";
 import { mobileRadius, typeScale } from "@rakazo/ui-tokens";
 import { useState } from "react";
@@ -30,6 +31,7 @@ export function AskActions({
   actions,
   site,
   approval,
+  phoneTakeover,
   instructions,
   routineUpdate,
   emailEnvelope,
@@ -46,6 +48,7 @@ export function AskActions({
   actions: AskAction[];
   site?: string;
   approval: boolean;
+  phoneTakeover?: boolean;
   instructions?: string;
   routineUpdate?: boolean;
   emailEnvelope?: boolean;
@@ -159,9 +162,10 @@ export function AskActions({
                 }
               />
             );
-          const label =
-            (routineUpdate && routineApprovalActionLabel(action.id)) ||
-            askActionLabel(action, { approval, site });
+          const label = phoneTakeover
+            ? phoneTakeoverActionLabel(action.id)
+            : (routineUpdate && routineApprovalActionLabel(action.id)) ||
+              askActionLabel(action, { approval, site });
           if (approval)
             return (
               <NativeActionButton

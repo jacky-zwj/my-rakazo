@@ -12,27 +12,24 @@ afterEach(() => {
   fetchAuthenticatedAccountJson.mockReset();
 });
 
-it("lists paired computers and treats a missing route as none", async () => {
-  fetchAuthenticatedAccountJson.mockResolvedValueOnce({
-    response: { ok: true, status: 200 },
-    body: {
-      devices: [
-        { deviceId: "d1", name: "Laptop", connected: true },
-        { deviceId: "d2", name: "Desk PC", connected: false },
-      ],
-    },
-  });
-  await expect(listUserDevices()).resolves.toEqual([
+it("lists paired computers and emulators and treats a missing route as none", async () => {
+  const devices = [
     { deviceId: "d1", name: "Laptop", connected: true },
     { deviceId: "d2", name: "Desk PC", connected: false },
-  ]);
+  ];
+  const emulators = [{ deviceId: "e1", name: "Test emulator", connected: true, botName: "Guide" }];
+  fetchAuthenticatedAccountJson.mockResolvedValueOnce({
+    response: { ok: true, status: 200 },
+    body: { devices, emulators },
+  });
+  await expect(listUserDevices()).resolves.toEqual({ devices, emulators, phones: [] });
   expect(fetchAuthenticatedAccountJson).toHaveBeenCalledWith(USER_DEVICE_PATH, {}, {});
 
   fetchAuthenticatedAccountJson.mockResolvedValueOnce({
     response: { ok: false, status: 404 },
     body: {},
   });
-  await expect(listUserDevices()).resolves.toEqual([]);
+  await expect(listUserDevices()).resolves.toEqual({ devices: [], phones: [], emulators: [] });
 });
 
 it("does not expose a bad list payload", async () => {

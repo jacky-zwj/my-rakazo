@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { i18n } from "@lingui/core";
-import type { ComputerSizeSetting } from "@rakazo/contracts";
+import type { ComputerSizeSetting, EmulatorBindingView, UserDeviceList } from "@rakazo/contracts";
 import { deferred, flush } from "@rakazo/core/test-async";
 import { notifyManager } from "@tanstack/react-query";
 import type { ReactNode } from "react";
@@ -10,13 +10,21 @@ import { createRoot } from "react-dom/client";
 import { Alert } from "react-native";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import ComputersSettings from "../../app/(settings)/computers";
-import { listUserDevices, removeUserDevice } from "../account/user-devices";
+import {
+  checkUserEmulator,
+  createEmulatorPairingCode,
+  listUserDevices,
+  removeUserDevice,
+} from "../account/user-devices";
 import { queryClient } from "../query/query";
 
 const mocks = vi.hoisted(() => ({
   cloud: vi.fn(),
   setSize: vi.fn(),
   push: vi.fn(),
+  emulatorBinding: vi.fn(),
+  setEmulatorBinding: vi.fn(),
+  copy: vi.fn(async (_text: string) => true),
 }));
 
 vi.mock("../layout/side-insets", () => ({ useSideInsets: () => ({}) }));
@@ -38,15 +46,21 @@ vi.mock("../api/api", () => ({
   rpc: (method: string, body: unknown) => {
     if (method === "cloudComputers/size/get") return mocks.cloud(body);
     if (method === "cloudComputers/size/set") return mocks.setSize(body);
+    if (method === "devices/emulatorBinding") return mocks.emulatorBinding(body);
+    if (method === "devices/setEmulatorBinding") return mocks.setEmulatorBinding(body);
     throw new Error(`Unexpected ${method}`);
   },
 }));
 vi.mock("../api/session", () => ({ currentSessionGeneration: () => 1 }));
+vi.mock("../api/roster-signals", () => ({ useSpaceChanges: () => {} }));
 vi.mock("../platform/app-foreground", () => ({ useAppForeground: () => true }));
 vi.mock("../account/user-devices", () => ({
+  checkUserEmulator: vi.fn(),
+  createEmulatorPairingCode: vi.fn(),
   listUserDevices: vi.fn(),
   removeUserDevice: vi.fn(),
 }));
+vi.mock("expo-clipboard", () => ({ setStringAsync: mocks.copy }));
 vi.mock("expo-router", () => ({
   useRouter: () => ({ push: mocks.push }),
   useFocusEffect: (effect: () => (() => void) | undefined) =>
@@ -95,6 +109,7 @@ vi.mock("../../components/settings/settings-group", () => ({
     accessibilityLabel,
     disabled,
     onPress,
+    trailing,
   }: {
     title: string;
     value?: string;
@@ -102,17 +117,21 @@ vi.mock("../../components/settings/settings-group", () => ({
     accessibilityLabel?: string;
     disabled?: boolean;
     onPress?: () => void;
+    trailing?: ReactNode;
   }) => (
-    <button
-      type="button"
-      aria-label={accessibilityLabel ?? title}
-      disabled={disabled}
-      onClick={onPress}
-    >
-      {title}
-      {value}
-      {detail}
-    </button>
+    <div>
+      <button
+        type="button"
+        aria-label={accessibilityLabel ?? title}
+        disabled={disabled}
+        onClick={onPress}
+      >
+        {title}
+        {value}
+        {detail}
+      </button>
+      {trailing}
+    </div>
   ),
   useStackedSettings: () => false,
 }));
@@ -122,6 +141,18 @@ vi.mock("../../components/native/native-action-button", () => ({
       {label}
     </button>
   ),
+}));
+vi.mock("../../components/native/native-menu-picker", () => ({
+  NativeMenuPicker: ({
+    choices,
+    onChange,
+  }: {
+    choices: Array<{ key: string; label: string }>;
+    onChange: (key: string) => void;
+  }) =>
+    choices.map(({ key, label }) => (
+      <button key={key} type="button" onClick={() => onChange(key)}>{`Select ${label}`}</button>
+    )),
 }));
 vi.mock("react-native", () => {
   const View = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
@@ -202,6 +233,33 @@ function lastAlertButtons() {
 
 const laptop = { deviceId: "d1", name: "Laptop", connected: true };
 const desk = { deviceId: "d2", name: "Desk PC", connected: false };
+function listed(
+  devices: UserDeviceList["devices"] = [],
+  emulators: UserDeviceList["emulators"] = [],
+) {
+  return { devices, emulators, phones: [] };
+}
+
+it("offers the first emulator pairing and copies its link only after confirmation", async () => {
+  const code = "A".repeat(43);
+  vi.mocked(listUserDevices).mockResolvedValue({ ...listed(), emulatorPairing: true });
+  vi.mocked(createEmulatorPairingCode).mockResolvedValue({
+    code,
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  });
+  mocks.copy.mockResolvedValue(true);
+  await render();
+  expect(createEmulatorPairingCode).not.toHaveBeenCalled();
+  await act(async () => button("Pair emulator")!.click());
+  await settle();
+  expect(mocks.copy).not.toHaveBeenCalled();
+  const copy = lastAlertButtons().find(({ text }) => text === "Copy pairing link");
+  expect(copy).toBeDefined();
+  await act(async () => copy?.onPress?.());
+  expect(mocks.copy).toHaveBeenCalledExactlyOnceWith(
+    `rakazo://pair-emulator?server=https%3A%2F%2Fapp.example.test&code=${code}`,
+  );
+});
 const cloud: ComputerSizeSetting = {
   savedSize: "standard",
   size: "standard",
@@ -213,7 +271,9 @@ function sizeRow() {
 }
 
 it("lists paired computers and removes one after confirmation", async () => {
-  vi.mocked(listUserDevices).mockResolvedValueOnce([laptop, desk]).mockResolvedValue([laptop]);
+  vi.mocked(listUserDevices)
+    .mockResolvedValueOnce(listed([laptop, desk]))
+    .mockResolvedValue(listed([laptop]));
   vi.mocked(removeUserDevice).mockResolvedValue();
   await render();
   expect(container.textContent).toContain("LaptopConnected");
@@ -237,9 +297,80 @@ it("lists paired computers and removes one after confirmation", async () => {
   expect(container.textContent).toContain("LaptopConnected");
 });
 
+it("offers connection testing and removal from the emulator's menu", async () => {
+  vi.mocked(listUserDevices)
+    .mockResolvedValueOnce(
+      listed(
+        [laptop],
+        [
+          {
+            deviceId: "e1",
+            name: "Test emulator",
+            connected: true,
+            botName: "Guide",
+          },
+        ],
+      ),
+    )
+    .mockResolvedValue(listed([laptop]));
+  vi.mocked(checkUserEmulator).mockResolvedValue("ready");
+  vi.mocked(removeUserDevice).mockResolvedValue();
+  await render();
+  expect(checkUserEmulator).not.toHaveBeenCalled();
+  await act(async () => button("Choose Test connection")?.click());
+  expect(checkUserEmulator).toHaveBeenCalledExactlyOnceWith("e1");
+  expect(Alert.alert).toHaveBeenLastCalledWith(
+    "Test emulator",
+    "The emulator is running and reachable.",
+  );
+  await act(async () => button("Choose Remove")?.click());
+  expect(removeUserDevice).not.toHaveBeenCalled();
+  await act(async () =>
+    lastAlertButtons()
+      .find((option) => option.style === "destructive")
+      ?.onPress?.(),
+  );
+  await settle();
+  expect(removeUserDevice).toHaveBeenCalledExactlyOnceWith("e1");
+  expect(container.textContent).not.toContain("Test emulator");
+  expect(container.textContent).toContain("LaptopConnected");
+});
+
+it("binds an emulator to the chosen bot on the server", async () => {
+  const emulator = { deviceId: "e1", name: "Test emulator", connected: true, botName: null };
+  vi.mocked(listUserDevices)
+    .mockResolvedValueOnce(listed([], [emulator]))
+    .mockResolvedValue(listed([], [{ ...emulator, botName: "Guide" }]));
+  const setup: EmulatorBindingView = {
+    state: "ready",
+    botId: null,
+    bindingId: null,
+    bots: [{ id: "bot-1", name: "Guide" }],
+    model: { key: "test-model-option", label: "Phone connection" },
+    deviceId: "e1",
+  };
+  mocks.emulatorBinding.mockResolvedValue(setup);
+  mocks.setEmulatorBinding.mockResolvedValue({ ok: true });
+  await render();
+  await act(async () => button("Choose Manage binding")?.click());
+  await settle();
+  expect(mocks.emulatorBinding).toHaveBeenCalledWith({ deviceId: "e1" });
+  expect(mocks.setEmulatorBinding).not.toHaveBeenCalled();
+  await act(async () => button("Select Guide")!.click());
+  await act(async () => button("Save")!.click());
+  await settle();
+  expect(mocks.setEmulatorBinding).toHaveBeenCalledExactlyOnceWith({
+    deviceId: "e1",
+    expectedBindingId: null,
+    botId: "bot-1",
+    modelKey: setup.model?.key,
+  });
+  expect(container.textContent).toContain("Bound to Guide");
+});
+
 it("hides a computer while its removal is pending and shows it again when it fails", async () => {
   const finishRemove = deferred();
-  vi.mocked(listUserDevices).mockResolvedValue([laptop]);
+  vi.mocked(listUserDevices).mockResolvedValue(listed([laptop]));
   vi.mocked(removeUserDevice).mockReturnValue(finishRemove.promise);
   await render();
   await act(async () => button("Remove Laptop, Connected")?.click());
@@ -257,7 +388,7 @@ it("hides a computer while its removal is pending and shows it again when it fai
 
 it("keeps a removed computer gone when the list read after it fails", async () => {
   vi.mocked(listUserDevices)
-    .mockResolvedValueOnce([laptop, desk])
+    .mockResolvedValueOnce(listed([laptop, desk]))
     .mockRejectedValue(new Error("offline"));
   vi.mocked(removeUserDevice).mockResolvedValue();
   await render();
@@ -273,7 +404,7 @@ it("keeps a removed computer gone when the list read after it fails", async () =
 });
 
 it("says when the computer size fails to load and retries it", async () => {
-  vi.mocked(listUserDevices).mockResolvedValue([]);
+  vi.mocked(listUserDevices).mockResolvedValue(listed());
   mocks.cloud.mockRejectedValueOnce(new Error("offline")).mockResolvedValue(cloud);
   await render();
   expect(container.textContent).toContain("offline");
@@ -286,7 +417,9 @@ it("says when the computer size fails to load and retries it", async () => {
 });
 
 it("says when none are paired, and retries a failed load", async () => {
-  vi.mocked(listUserDevices).mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce([]);
+  vi.mocked(listUserDevices)
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce(listed());
   await render();
   expect(container.textContent).toContain("offline");
   await act(async () => button("Retry")?.click());
@@ -296,7 +429,7 @@ it("says when none are paired, and retries a failed load", async () => {
 });
 
 it("shows the account's computer size above paired computers and changes it", async () => {
-  vi.mocked(listUserDevices).mockResolvedValue([laptop]);
+  vi.mocked(listUserDevices).mockResolvedValue(listed([laptop]));
   mocks.cloud.mockResolvedValueOnce(cloud).mockResolvedValue({
     ...cloud,
     savedSize: "large",
@@ -314,7 +447,7 @@ it("shows the account's computer size above paired computers and changes it", as
 });
 
 it("keeps a confirmed size selected when refreshing it fails", async () => {
-  vi.mocked(listUserDevices).mockResolvedValue([]);
+  vi.mocked(listUserDevices).mockResolvedValue(listed());
   mocks.cloud.mockResolvedValueOnce(cloud).mockRejectedValue(new Error("offline"));
   mocks.setSize.mockResolvedValue({ ok: true });
   await render();
@@ -335,7 +468,7 @@ it("keeps a confirmed size selected when refreshing it fails", async () => {
 });
 
 it("points a size above the plan to Billing without saving it", async () => {
-  vi.mocked(listUserDevices).mockResolvedValue([]);
+  vi.mocked(listUserDevices).mockResolvedValue(listed());
   mocks.cloud.mockResolvedValue(cloud);
   await render();
   expect(container.textContent).not.toContain("No paired computers");
@@ -353,7 +486,7 @@ it("points a size above the plan to Billing without saving it", async () => {
 });
 
 it("alerts when a size change fails", async () => {
-  vi.mocked(listUserDevices).mockResolvedValue([]);
+  vi.mocked(listUserDevices).mockResolvedValue(listed());
   mocks.cloud.mockResolvedValue(cloud);
   mocks.setSize.mockRejectedValue(new Error("nope"));
   await render();

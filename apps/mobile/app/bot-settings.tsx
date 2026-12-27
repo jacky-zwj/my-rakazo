@@ -62,6 +62,7 @@ import {
 import { CallKeyboardContext } from "../lib/calls/call-keyboard-context";
 import { loadSpeechRate, speechRate } from "../lib/calls/speech-rate-preference";
 import { COMPUTER_LIFECYCLE_TIMEOUT_MS } from "../lib/computers/computer";
+import { useBotUsesPhone } from "../lib/computers/use-bot-uses-phone";
 import { useDateLocale } from "../lib/i18n/i18n";
 import { useSideInsets } from "../lib/layout/side-insets";
 import { connectableCliChoices, connectableCliHref } from "../lib/models/model-connection-request";
@@ -116,6 +117,7 @@ function BotSettings() {
     dailyCheckIns: boolean;
     crossSpaceCommunication: boolean;
   } | null>(null);
+  const usesPhone = useBotUsesPhone(botId);
   const meQuery = useScreenQuery(rpcQuery("me"));
   const catalogQuery = useScreenQuery(rpcQuery("models/list"));
   const credentialsQuery = useScreenQuery(rpcQuery("models/credentials"));
@@ -799,6 +801,7 @@ function BotSettings() {
             {speech.rows}
             {bot ? (
               <BotPermissionsGroup
+                usesPhone={usesPhone}
                 disabledBuiltinTools={disabledTools.value}
                 onDisabledBuiltinToolsChange={savePermission(disabledTools)}
                 dailyCheckIns={dailyCheckIns.value}

@@ -89,6 +89,7 @@ import { startIncomingCalls } from "../lib/calls/incoming-calls";
 import { loadComposerEnterToSendPreference } from "../lib/composer/composer-enter-to-send-preference";
 import { loadComposerModelPickerPreference } from "../lib/composer/composer-model-picker-preference";
 import { useDeviceRuntime } from "../lib/devices/device-runtime";
+import { useLocationReporting } from "../lib/devices/use-location-reporting";
 import { bootstrapI18n, i18n, refreshDeviceDateFormat } from "../lib/i18n/i18n";
 import { registerInboxCacheDiskAdapter } from "../lib/inbox/inbox-cache";
 import {
@@ -407,6 +408,7 @@ function LayoutContent() {
   useOpenChatRestore(ready);
   useNotificationResponses(ready);
   useDeviceRuntime();
+  useLocationReporting();
   useEffect(() => {
     if (Platform.OS !== "ios") return;
     let active = true;

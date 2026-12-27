@@ -6,6 +6,7 @@ import {
   selectedAskActionLabel,
   settledApprovalTitle,
 } from "@rakazo/core";
+import { phoneTakeoverAnswerLabel } from "@rakazo/i18n/approval-action";
 import { fontWeight, typeScale } from "@rakazo/ui-tokens";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
@@ -51,8 +52,14 @@ export function SettledApprovalRow({
   actionProps: MessageActionProps;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const title = settledApprovalTitle(askBlock.text);
-  const label = askBlock.expired ? t`Expired` : statusLabel;
+  const title = askBlock.phoneTakeover
+    ? t`Android emulator takeover`
+    : settledApprovalTitle(askBlock.text);
+  const label = askBlock.phoneTakeover
+    ? phoneTakeoverAnswerLabel(askBlock.answer)
+    : askBlock.expired
+      ? t`Expired`
+      : statusLabel;
   const accepted = isApprovalAccepted(askBlock, askBlock.answer);
   const row = (
     <View

@@ -4,6 +4,7 @@
     "NSPhotoLibraryUsageDescription": "Rakazo usa la tua libreria foto per permetterti di allegare immagini a un messaggio per un bot.",
     "NSPhotoLibraryAddUsageDescription": "Rakazo salva nella tua libreria foto le foto e i video che scarichi da Artefatti.",
     "NSLocalNetworkUsageDescription": "Rakazo si connette a un server Rakazo self-hosted sulla tua rete locale.",
+    "NSLocationWhenInUseUsageDescription": "Rakazo dice ai tuoi bot dove si trova questo telefono, così le loro attività sul telefono partono dal posto giusto.",
     "NSMicrophoneUsageDescription": "Rakazo usa il microfono per le chiamate vocali con i tuoi bot.",
     "NSSpeechRecognitionUsageDescription": "Rakazo trasforma ciò che dici in messaggi durante le chiamate vocali.",
     "NSFaceIDUsageDescription": "Consenti a Rakazo di accedere ai dati biometrici di Face ID."

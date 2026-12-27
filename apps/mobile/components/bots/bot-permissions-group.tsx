@@ -4,6 +4,7 @@ import type { usePrimaryBotSettings } from "../../lib/bots/bot-setting";
 import { SettingsGroup, SettingsSwitch } from "../settings/settings-group";
 
 export function BotPermissionsGroup({
+  usesPhone,
   disabledBuiltinTools,
   onDisabledBuiltinToolsChange,
   dailyCheckIns,
@@ -18,6 +19,8 @@ export function BotPermissionsGroup({
   onFleetManagementChange,
   disabled,
 }: {
+  /** A bot with a phone does not use its owner's computer, so the choice is not offered. */
+  usesPhone?: boolean;
   disabledBuiltinTools: readonly string[];
   onDisabledBuiltinToolsChange: (next: string[]) => void;
   dailyCheckIns: boolean;
@@ -35,14 +38,16 @@ export function BotPermissionsGroup({
   const { t } = useLingui();
   return (
     <SettingsGroup label={t`Permissions`}>
-      <SettingsSwitch
-        label={t`Use my computer`}
-        value={botAllowsUserComputer(disabledBuiltinTools)}
-        disabled={disabled}
-        onChange={(value) =>
-          onDisabledBuiltinToolsChange(withBotUserComputer(disabledBuiltinTools, value))
-        }
-      />
+      {usesPhone ? null : (
+        <SettingsSwitch
+          label={t`Use my computer`}
+          value={botAllowsUserComputer(disabledBuiltinTools)}
+          disabled={disabled}
+          onChange={(value) =>
+            onDisabledBuiltinToolsChange(withBotUserComputer(disabledBuiltinTools, value))
+          }
+        />
+      )}
       {canBePrimary ? (
         <SettingsSwitch
           label={t`Primary bot`}

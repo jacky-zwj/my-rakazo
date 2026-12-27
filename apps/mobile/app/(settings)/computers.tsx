@@ -1,14 +1,19 @@
 import { useLingui } from "@lingui/react/macro";
-import type { UserDeviceSummary } from "@rakazo/contracts";
+import { secureHttpOrigin } from "@rakazo/contracts/network-host";
+import { refreshQueriesAfterSignal } from "@rakazo/core";
+import { removeEmulatorDescription } from "@rakazo/i18n/computer-usage";
 import { useState } from "react";
 import { Alert, RefreshControl, StyleSheet, Text } from "react-native";
 import { ComputerSizeRow, computerSizeRead } from "../../components/computers/computer-size-row";
+import { EmulatorDeviceSettings } from "../../components/computers/emulator-device-settings";
 import { SettingsGroup, SettingsRow } from "../../components/settings/settings-group";
 import { SettingsScreen } from "../../components/settings/settings-screen";
 import { EmptyState } from "../../components/ui/empty-state";
 import { LoadFailure } from "../../components/ui/load-failure";
 import { LoadingIndicator } from "../../components/ui/loading-indicator";
 import { listUserDevices, removeUserDevice } from "../../lib/account/user-devices";
+import { currentApiBase } from "../../lib/api/api";
+import { useSpaceChanges } from "../../lib/api/roster-signals";
 import { errorText } from "../../lib/api/user-error";
 import { mobileTokens } from "../../lib/appearance/appearance";
 import { useThemedStyles } from "../../lib/native/native";
@@ -21,6 +26,12 @@ export default function ComputersSettings() {
   const { t } = useLingui();
   const devicesRead = accountQuery("userDevices", listUserDevices);
   const devicesQuery = useScreenQuery(devicesRead);
+  useSpaceChanges(
+    "pairedDevices",
+    () => refreshQueriesAfterSignal(queryClient, { queryKey: devicesRead.queryKey }),
+    true,
+    { onForeground: false },
+  );
   const cloudQuery = useScreenQuery(computerSizeRead(ACCOUNT_SETTINGS));
   const cloud = cloudQuery.data;
   const [refreshing, setRefreshing] = useState(false);
@@ -29,18 +40,28 @@ export default function ComputersSettings() {
   const removal = useSave({
     target: ACCOUNT_SETTINGS,
     stale: [devicesRead.queryKey],
-    save: async (device: UserDeviceSummary) => {
-      await removeUserDevice(device.deviceId);
+    save: async (deviceId: string) => {
+      await removeUserDevice(deviceId);
       // Gone even if the read that follows fails.
       queryClient.setQueryData(devicesRead.queryKey, (listed) =>
-        listed?.filter((kept) => kept.deviceId !== device.deviceId),
+        listed
+          ? {
+              ...listed,
+              devices: listed.devices.filter((kept) => kept.deviceId !== deviceId),
+              emulators: listed.emulators.filter((kept) => kept.deviceId !== deviceId),
+            }
+          : listed,
       );
     },
   });
   // A removal in flight already reads as gone.
-  const devices = devicesQuery.data?.filter(
-    (device) => !(removal.pending && removal.input?.deviceId === device.deviceId),
-  );
+  const visible = (device: { deviceId: string }) =>
+    !(removal.pending && removal.input === device.deviceId);
+  const devices = devicesQuery.data?.devices.filter(visible);
+  const emulators = devicesQuery.data?.emulators.filter(visible);
+  const pairingOrigin = devicesQuery.data?.emulatorPairing
+    ? secureHttpOrigin(currentApiBase())
+    : null;
   const loadFailure = devicesQuery.error ?? cloudQuery.error;
   const loadError = loadFailure ? errorText(loadFailure, t`Could not load`) : null;
   const error = removal.error ? errorText(removal.error, t`Could not remove`) : loadError;
@@ -52,16 +73,12 @@ export default function ComputersSettings() {
     setRefreshing(false);
   }
 
-  function confirmRemove(device: UserDeviceSummary) {
+  function confirmRemove(device: { name: string; deviceId: string }, description: string) {
     if (removal.pending) return;
-    Alert.alert(
-      t`Remove ${device.name}?`,
-      t`This computer will stop running bots for your account`,
-      [
-        { text: t`Cancel`, style: "cancel" },
-        { text: t`Remove`, style: "destructive", onPress: () => removal.run(device) },
-      ],
-    );
+    Alert.alert(t`Remove ${device.name}?`, description, [
+      { text: t`Cancel`, style: "cancel" },
+      { text: t`Remove`, style: "destructive", onPress: () => removal.run(device.deviceId) },
+    ]);
   }
 
   return (
@@ -75,7 +92,7 @@ export default function ComputersSettings() {
           <ComputerSizeRow target={ACCOUNT_SETTINGS} setting={cloud} />
         </SettingsGroup>
       ) : null}
-      {devices?.length === 0 && cloud === null ? (
+      {!pairingOrigin && devices?.length === 0 && emulators?.length === 0 && cloud === null ? (
         <EmptyState message={t`No paired computers`} />
       ) : null}
       {devices?.length ? (
@@ -88,13 +105,24 @@ export default function ComputersSettings() {
                 accessibilityRole="button"
                 accessibilityLabel={t`Remove ${device.name}, ${status}`}
                 disabled={removal.pending}
-                onPress={() => confirmRemove(device)}
+                onPress={() =>
+                  confirmRemove(device, t`This computer will stop running bots for your account`)
+                }
                 title={device.name}
                 value={status}
               />
             );
           })}
         </SettingsGroup>
+      ) : null}
+      {pairingOrigin || emulators?.length ? (
+        <EmulatorDeviceSettings
+          emulators={emulators ?? []}
+          pairingOrigin={pairingOrigin}
+          removing={removal.pending}
+          onBindingChanged={() => devicesQuery.refetch()}
+          onRemove={(emulator) => confirmRemove(emulator, removeEmulatorDescription())}
+        />
       ) : null}
       {removal.error ? (
         <Text accessibilityRole="alert" style={styles.error}>

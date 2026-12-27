@@ -1140,6 +1140,7 @@ it.each([false, true])(
         "Approvals",
         "Vault",
         "Computers",
+        "This phone",
         "Spaces",
         "Memory",
         "Voice",

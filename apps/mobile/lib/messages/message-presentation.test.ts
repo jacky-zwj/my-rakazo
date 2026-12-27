@@ -30,7 +30,7 @@ vi.mock("@rakazo/core/message-quote", async (importOriginal) => {
 beforeEach(() => parsedMarkdown.mockClear());
 
 describe("mobile message presentation", () => {
-  it("centers handoffs, inter-agent messages, channel mirrors and routine changes", () => {
+  it("centers handoffs, inter-agent messages, channel mirrors, routine changes and system notices", () => {
     const blocks = [
       { kind: "handoff", fromBotId: "a", toBotId: "b", text: "Go" },
       { kind: "bot_message_sent", toBotId: "b", toBotName: "Research", text: "Go" },
@@ -49,9 +49,11 @@ describe("mobile message presentation", () => {
         text: "Hello from the group",
       },
       { kind: "routine_event", change: "created", name: "Morning joke" },
+      { kind: "meta", text: "Phone task stopped.", phoneStop: { applied: 1, uncertain: false } },
     ] as MessageBlock[];
 
     for (const block of blocks) expect(isCenteredAgentEvent([block])).toBe(true);
+    expect(isCenteredAgentEvent([])).toBe(false);
     expect(isCenteredAgentEvent([{ kind: "text", text: "Hello" }])).toBe(false);
   });
 

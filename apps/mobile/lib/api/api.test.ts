@@ -139,7 +139,12 @@ describe("mobile API requests", () => {
         "fetch",
         vi.fn(async () => new Response("x".repeat(1024 * 1024), { status: 404 })),
       );
-      if (operation === "list") await expect(listUserDevices()).resolves.toEqual([]);
+      if (operation === "list")
+        await expect(listUserDevices()).resolves.toEqual({
+          devices: [],
+          phones: [],
+          emulators: [],
+        });
       else await expect(removeUserDevice("fixture-device")).resolves.toBeUndefined();
     },
   );

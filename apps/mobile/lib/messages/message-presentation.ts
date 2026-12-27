@@ -8,6 +8,7 @@ import {
 } from "@rakazo/core/message-quote";
 
 export function isCenteredAgentEvent(blocks: readonly MessageBlock[]): boolean {
+  if (blocks.length > 0 && blocks.every((block) => block.kind === "meta")) return true;
   return blocks.some(
     (block) =>
       block.kind === "handoff" ||

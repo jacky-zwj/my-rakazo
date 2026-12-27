@@ -4,6 +4,7 @@
     "NSPhotoLibraryUsageDescription": "Rakazo menggunakan perpustakaan foto Anda agar Anda dapat melampirkan gambar ke pesan untuk bot.",
     "NSPhotoLibraryAddUsageDescription": "Rakazo menyimpan foto dan video yang Anda unduh dari Artefak ke perpustakaan foto Anda.",
     "NSLocalNetworkUsageDescription": "Rakazo terhubung ke server Rakazo yang di-host sendiri di jaringan lokal Anda.",
+    "NSLocationWhenInUseUsageDescription": "Rakazo memberi tahu bot kamu di mana ponsel ini berada agar tugas ponsel mereka dimulai dari tempat yang tepat.",
     "NSMicrophoneUsageDescription": "Rakazo menggunakan mikrofon untuk panggilan suara dengan bot Anda.",
     "NSSpeechRecognitionUsageDescription": "Rakazo mengubah ucapan Anda menjadi pesan selama panggilan suara.",
     "NSFaceIDUsageDescription": "Izinkan Rakazo mengakses data biometrik Face ID Anda."

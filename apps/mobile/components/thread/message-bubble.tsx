@@ -12,9 +12,10 @@ import {
   productOffset,
   userMentionTargets,
 } from "@rakazo/core";
+import { threadNoticeText } from "@rakazo/i18n/approval-action";
 import { fontWeight, typeScale } from "@rakazo/ui-tokens";
 import type { ComponentProps, ReactNode } from "react";
-import { memo, useMemo, useState } from "react";
+import { lazy, memo, Suspense, useMemo, useState } from "react";
 import type { PressableProps, TextProps } from "react-native";
 import { Alert, Pressable, Text, View } from "react-native";
 import type { MobileBot, MobileMessage, MobileSnapshot } from "../../lib/api/mobile-types";
@@ -74,6 +75,9 @@ import { PeerReceiptLine } from "./peer-receipt-line";
 import { ProductsBlockView } from "./products-block";
 import { RoutineEventRows } from "./routine-event-row";
 import { isSpecialMessageBlock, SpecialMessageCard } from "./special-message-card";
+
+// Only a takeover's card loads it: its gestures bring in the native gesture handler.
+const PhoneTakeoverPreview = lazy(() => import("../cards/PhoneTakeoverPreview"));
 
 export type MessageActionProps = Pick<
   TextProps,
@@ -143,6 +147,7 @@ function isOwnCardBlock(block: MessageBlock): boolean {
     block.kind === "page" ||
     block.kind === "products" ||
     block.kind === "app" ||
+    block.kind === "meta" ||
     block.kind === "feedback_receipt" ||
     block.kind === "tool_question"
   );
@@ -194,6 +199,20 @@ function MessageBubbleBody(props: ComponentProps<typeof MessageBubbleContent>) {
       );
     if (first.kind === "app")
       return <McpAppCard key={`app-${index}`} block={first} target={target} />;
+    if (first.kind === "meta")
+      return (
+        <Text
+          key={`notice-${index}`}
+          {...props.actionProps}
+          style={{
+            ...typeScale.secondary,
+            color: mobileTokens().mutedForeground,
+            textAlign: "center",
+          }}
+        >
+          {threadNoticeText(first)}
+        </Text>
+      );
     return isSpecialMessageBlock(first) ? (
       <SpecialMessageCard
         key={first.kind === "subagent" ? first.agentId : `${first.kind}-${index}`}
@@ -579,6 +598,18 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
                     {askBlock.detail}
                   </Text>
                 ) : null}
+                {askBlock.phoneTakeover &&
+                askBlock.approvalEffectId &&
+                message.runId &&
+                canAnswer &&
+                !answered ? (
+                  <Suspense fallback={null}>
+                    <PhoneTakeoverPreview
+                      key={askBlock.approvalEffectId}
+                      input={{ runId: message.runId, approvalEffectId: askBlock.approvalEffectId }}
+                    />
+                  </Suspense>
+                ) : null}
                 {question && (answered || canAnswer) ? (
                   <AskActions
                     actions={askOptions(askBlock)}
@@ -624,6 +655,7 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
                     actions={askBlock.actions}
                     site={askBlock.site}
                     approval={isApprovalAskBlock(askBlock)}
+                    phoneTakeover={askBlock.phoneTakeover}
                     instructions={askBlock.instructionUpdate?.after}
                     routineUpdate={Boolean(askBlock.routineUpdate)}
                     emailEnvelope={Boolean(askBlock.emailEnvelope)}
