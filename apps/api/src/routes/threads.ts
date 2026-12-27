@@ -15,6 +15,7 @@ import { FIRST_BOT_SPAWN_KEY, MAC_DEVICE_PREFIX, sendHasContent } from "@rakazo/
 import {
   CALL_CLIENT_NONCE_PREFIX,
   ClientError,
+  deadlineSignal,
   QUEUE_HOLDING_RUN_STATUSES,
   resolveAskChoice,
 } from "@rakazo/core";
@@ -212,6 +213,41 @@ export function threadsRoutes(ctx: RouterContext) {
   };
   return {
     threads: {
+      phoneTakeoverPreview: authed.threads.phoneTakeoverPreview.handler(
+        async ({ context, input, signal }) => {
+          const { spaceId, userId } = context.actor;
+          if (!deps.userDevices?.phoneTakeoverPreview) return null;
+          const frame = await bestEffort(
+            "read a phone takeover preview",
+            deps.userDevices.phoneTakeoverPreview(
+              { ...input, spaceId, userId },
+              deadlineSignal(8_000, signal),
+            ),
+          );
+          if (!frame || (context.stillAuthorized && !(await context.stillAuthorized())))
+            return null;
+          return frame;
+        },
+      ),
+      phoneTakeoverApply: authed.threads.phoneTakeoverApply.handler(
+        async ({ context, input, signal }) => {
+          const { spaceId, userId } = context.actor;
+          if (
+            !deps.userDevices?.phoneTakeoverApply ||
+            (context.stillAuthorized && !(await context.stillAuthorized()))
+          )
+            return { status: "not_applied", reason: "not_authorized" };
+          return (
+            (await bestEffort(
+              "forward input from the phone takeover card",
+              deps.userDevices.phoneTakeoverApply(
+                { ...input, spaceId, userId },
+                deadlineSignal(8_000, signal),
+              ),
+            )) ?? { status: "unknown" }
+          );
+        },
+      ),
       sideChats: authed.threads.sideChats.handler(async ({ context: { actor }, input }) => {
         const { threadId } = await resolveThreadTarget(deps.prisma, actor, input);
         const chats = await deps.prisma.thread.findMany({

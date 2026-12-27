@@ -22,7 +22,9 @@ export async function appUserDevices(
 ) {
   const userDeviceSecret = userDeviceForwardSecret(env.encryptionKey);
   const address = await userDeviceInternalAddress(env);
-  const userDeviceHub = env.userDevicesEnabled ? new UserDeviceHub({ prisma, address }) : undefined;
+  const userDeviceHub = env.userDevicesEnabled
+    ? new UserDeviceHub({ prisma, address, publishSpaceChange: events.publishSpaceChange })
+    : undefined;
   const userDevices = userDeviceHub
     ? new UserDevices({ prisma, forwardSecret: userDeviceSecret, hub: userDeviceHub })
     : undefined;

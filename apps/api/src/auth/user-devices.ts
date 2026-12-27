@@ -8,7 +8,6 @@ import {
   hashUserDeviceToken,
   listPhones,
   lockBrowserEgressPairing,
-  USER_DEVICE_LIMIT,
 } from "@rakazo/adapters";
 import type { UserDeviceList, UserDevicePairResponse } from "@rakazo/contracts";
 import {
@@ -22,6 +21,8 @@ import {
   USER_DEVICE_PAIR_PATH,
   USER_DEVICE_PATH,
   USER_DEVICE_SESSION_PATH,
+  USER_EMULATOR_CHECK_PATH,
+  USER_EMULATOR_CONNECT_PATH,
   userDevicePairRequest,
 } from "@rakazo/contracts";
 import { deadlineSignal, withAbort } from "@rakazo/core";
@@ -29,6 +30,7 @@ import type { PrismaClient, ThreadEvents } from "@rakazo/db";
 import {
   lockOwner,
   Prisma,
+  pairedDeviceChangesScope,
   recordSecurityEvent,
   runAsSystem,
   runAsSystemInTransaction,
@@ -36,6 +38,9 @@ import {
 import { bestEffort } from "@rakazo/logging";
 import type { Hono } from "hono";
 import { mountUserDeviceForwardingRoutes } from "../devices/desktop-forwarding.js";
+import { mountEmulatorPairingRoutes } from "../devices/emulator-pairing.js";
+import { registerPairedDevice } from "../devices/paired-device-registration.js";
+import { mountPhoneControlRoutes } from "../devices/phone-control.js";
 import { parseJson, readBoundedBody } from "../http/http-body.js";
 
 interface UserDeviceRouteDeps {
@@ -105,6 +110,7 @@ async function revokeDevice(
   await Promise.all([
     disconnected,
     bestEffort("refresh browser routing after unpairing", routingChanged()),
+    publishSpaceChange?.(pairedDeviceChangesScope(userId), "pairedDevices"),
   ]);
   return true;
 }
@@ -204,37 +210,26 @@ export function mountUserDeviceRoutes(app: Hono, deps: UserDeviceRouteDeps) {
       : createUserDeviceToken();
     const tokenHash = hashUserDeviceToken(token);
     const kind =
-      input.data.platform === "android" ? PAIRED_DEVICE_KIND.mobile : PAIRED_DEVICE_KIND.computer;
+      input.data.platform === "android"
+        ? PAIRED_DEVICE_KIND.mobile
+        : input.data.platform === "emulator"
+          ? PAIRED_DEVICE_KIND.emulator
+          : PAIRED_DEVICE_KIND.computer;
     const device = await runAsSystem("pair a user device", () =>
       prisma.$transaction(async (tx) => {
         // Hold the account's pairing lock across the count and the insert, so pairings
         // that race cannot each see the limit as still open.
         await lockOwner(tx, userId, "user-devices");
-        const liveSession = await tx.session.findFirst({
-          where: { id: sessionId, userId, expiresAt: { gt: new Date() } },
-          select: { id: true },
-        });
-        if (!liveSession) return { sessionMismatch: true };
-        const existing = await tx.userDevice.findUnique({ where: { tokenHash } });
-        if (existing) {
-          if (existing.revokedAt !== null || existing.kind !== kind) return null;
-          if (existing.userId !== userId || existing.sessionId !== sessionId)
-            return { keyTaken: true };
-          return { id: existing.id, reused: true };
-        }
-        const active = await tx.userDevice.count({ where: { userId, revokedAt: null, kind } });
-        if (active >= USER_DEVICE_LIMIT) return null;
-        return tx.userDevice.create({
-          data: {
-            userId,
+        return registerPairedDevice(
+          tx,
+          { userId, sessionId },
+          {
             name: input.data.name,
             platform: input.data.platform,
             kind,
             tokenHash,
-            sessionId,
           },
-          select: { id: true },
-        });
+        );
       }),
     );
     if (!device)
@@ -243,7 +238,9 @@ export function mountUserDeviceRoutes(app: Hono, deps: UserDeviceRouteDeps) {
           error:
             kind === PAIRED_DEVICE_KIND.mobile
               ? "Remove a phone before adding another"
-              : "Remove a computer before adding another",
+              : kind === PAIRED_DEVICE_KIND.emulator
+                ? "Remove an emulator before adding another"
+                : "Remove a computer before adding another",
         },
         409,
       );
@@ -254,12 +251,14 @@ export function mountUserDeviceRoutes(app: Hono, deps: UserDeviceRouteDeps) {
       return kind === PAIRED_DEVICE_KIND.mobile
         ? c.json({ error: "Pair again", code: PAIRING_KEY_TAKEN }, 409)
         : c.json({ error: "Unauthorized" }, 401);
-    if (!("reused" in device))
+    if (!("reused" in device)) {
       await recordSecurityEvent({
         type: "device.paired",
         userId,
         metadata: { deviceId: device.id, platform: input.data.platform },
       });
+      await deps.publishSpaceChange?.(pairedDeviceChangesScope(userId), "pairedDevices");
+    }
     return c.json({ deviceId: device.id, userId, token } satisfies UserDevicePairResponse, 201);
   });
 
@@ -267,14 +266,32 @@ export function mountUserDeviceRoutes(app: Hono, deps: UserDeviceRouteDeps) {
     const session = await deps.session(c.req.raw);
     if (!session) return c.json({ error: "Unauthorized" }, 401);
     await deps.devices.releaseSignedOut(session.userId);
-    const [devices, phones] = await Promise.all([
+    const [devices, phones, emulators] = await Promise.all([
       deps.devices.list(session.userId),
       listPhones(prisma, session.userId),
+      deps.devices.listEmulators(session.userId),
     ]);
-    return c.json({ devices, phones } satisfies UserDeviceList);
+    return c.json({ devices, phones, emulators, emulatorPairing: true } satisfies UserDeviceList);
   });
 
   app.get(USER_DEVICE_CONNECT_PATH, (c) => c.json({ error: "Upgrade required" }, 426));
+  app.get(USER_EMULATOR_CONNECT_PATH, (c) => c.json({ error: "Upgrade required" }, 426));
+
+  app.post(USER_EMULATOR_CHECK_PATH, async (c) => {
+    const origin = c.req.header("origin");
+    if (origin && !deps.trustedOrigin(origin)) return c.json({ error: "Forbidden" }, 403);
+    if (!c.req.header("content-type")?.startsWith("application/json"))
+      return c.json({ error: "Expected JSON" }, 415);
+    const session = await deps.session(c.req.raw);
+    if (!session) return c.json({ error: "Unauthorized" }, 401);
+    await deps.devices.releaseSignedOut(session.userId);
+    const status = await deps.devices.checkEmulator(
+      session.userId,
+      c.req.param("deviceId"),
+      c.req.raw.signal,
+    );
+    return status ? c.json({ status }) : c.json({ error: "Not found" }, 404);
+  });
 
   app.get(`${BROWSER_EGRESS_BOTS_PATH}/:botId`, async (c) => {
     const device = await deps.hub.authenticate(c.req.header("authorization"));
@@ -474,4 +491,6 @@ export function mountUserDeviceRoutes(app: Hono, deps: UserDeviceRouteDeps) {
   });
 
   mountUserDeviceForwardingRoutes(app, deps);
+  mountPhoneControlRoutes(app, deps);
+  mountEmulatorPairingRoutes(app, deps);
 }

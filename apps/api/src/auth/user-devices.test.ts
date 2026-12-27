@@ -8,7 +8,11 @@ import {
   UserDevices,
   userDeviceForwardSecret,
 } from "@rakazo/adapters";
-import { BROWSER_EGRESS_BOTS_PATH, PAIRING_KEY_TAKEN } from "@rakazo/contracts";
+import {
+  BROWSER_EGRESS_BOTS_PATH,
+  PAIRING_KEY_TAKEN,
+  USER_EMULATOR_CHECK_PATH,
+} from "@rakazo/contracts";
 import type { PrismaClient } from "@rakazo/db";
 import { installSecurityEventStore } from "@rakazo/db";
 import { Hono } from "hono";
@@ -85,6 +89,8 @@ function fakePrisma() {
             };
           }),
       findUnique: async ({ where }: { where: { tokenHash: string; kind?: string } }) =>
+        rows.find((row) => matches(row, where)) ?? null,
+      findFirst: async ({ where }: { where: Where }) =>
         rows.find((row) => matches(row, where)) ?? null,
       update: async () => ({}),
       updateMany: async ({ where, data }: { where: Partial<Row>; data: Partial<Row> }) => {
@@ -396,6 +402,92 @@ it.each(["before", "after"])(
 );
 
 describe("device pairing", () => {
+  it("restricts connection tests to authenticated owners of active emulator pairings", async () => {
+    const { app, pair } = setup();
+    const emulator = await (
+      await pair("user-1", { body: { name: "Emulator", platform: "emulator" } })
+    ).json();
+    const computer = await (await pair("user-1")).json();
+    const check = (deviceId: string, user?: string, origin?: string) =>
+      app.request(USER_EMULATOR_CHECK_PATH.replace(":deviceId", deviceId), {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          ...(user ? { "x-test-user": user } : {}),
+          ...(origin ? { origin } : {}),
+        },
+      });
+    expect((await check(emulator.deviceId)).status).toBe(401);
+    expect((await check(emulator.deviceId, "user-1", "https://outside.test")).status).toBe(403);
+    expect((await check(emulator.deviceId, "user-2")).status).toBe(404);
+    expect((await check(computer.deviceId, "user-1")).status).toBe(404);
+    const unbound = await check(emulator.deviceId, "user-1", "http://app.test");
+    expect(unbound.status).toBe(200);
+    expect(unbound.headers.get("cache-control")).toBe("no-store");
+    expect(await unbound.json()).toEqual({ status: "not_bound" });
+    expect(
+      (
+        await app.request(`/api/devices/${emulator.deviceId}`, {
+          method: "DELETE",
+          headers: { "x-test-user": "user-1" },
+        })
+      ).status,
+    ).toBe(204);
+    expect((await check(emulator.deviceId, "user-1")).status).toBe(404);
+  });
+
+  it("lets only the owner list and revoke an emulator, separately from desktop tools", async () => {
+    const { pair, app, hub, rows } = setup();
+    const response = await pair("user-1", {
+      body: { name: "Test emulator", platform: "emulator" },
+    });
+    expect(response.status).toBe(201);
+    const { deviceId, token } = await response.json();
+    expect(rows[0]).toMatchObject({ id: deviceId, kind: "emulator" });
+    await expect(hub.authenticate(`Bearer ${token}`)).resolves.toBeNull();
+    const list = (user: string) =>
+      app.request("/api/devices", { headers: { "x-test-user": user } });
+    const emulator = { deviceId, name: "Test emulator", connected: false, botName: null };
+    expect(await (await list("user-1")).json()).toEqual({
+      devices: [],
+      phones: [],
+      emulators: [emulator],
+      emulatorPairing: true,
+    });
+    expect(await (await list("unrelated-user")).json()).toEqual({
+      devices: [],
+      phones: [],
+      emulators: [],
+      emulatorPairing: true,
+    });
+    const socket = new FakeSocket();
+    await hub.attach(
+      { id: deviceId, userId: "user-1", name: emulator.name, platform: "emulator", emulator: true },
+      socket,
+    );
+    expect(await (await list("user-1")).json()).toMatchObject({
+      emulators: [{ ...emulator, connected: true }],
+    });
+    const refused = await app.request(`/api/devices/${deviceId}`, {
+      method: "DELETE",
+      headers: { "x-test-user": "unrelated-user" },
+    });
+    expect(refused.status).toBe(404);
+    const removed = await app.request(`/api/devices/${deviceId}`, {
+      method: "DELETE",
+      headers: { "x-test-user": "user-1" },
+    });
+    expect(removed.status).toBe(204);
+    expect(rows[0]?.revokedAt).toBeInstanceOf(Date);
+    expect(socket.closedWith).toBe(4001);
+    expect(await (await list("user-1")).json()).toEqual({
+      devices: [],
+      phones: [],
+      emulators: [],
+      emulatorPairing: true,
+    });
+  });
+
   it("keeps the computer pairing limit apart from phones, which the owner can remove", async () => {
     const { app, pair, rows } = setup();
     expect((await pair("user-1")).status).toBe(201);

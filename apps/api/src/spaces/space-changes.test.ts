@@ -4,6 +4,7 @@ import {
   accountPreferencesChangesScope,
   integrationInventoryScope,
   pageChangesScope,
+  pairedDeviceChangesScope,
   vaultChangesScope,
 } from "@rakazo/db";
 import { describe, expect, it, vi } from "vitest";
@@ -50,12 +51,13 @@ describe("notifications.subscribe space change signals", () => {
     }
   });
 
-  it("follows account roster, inventory and organization signals from a paused Space", async () => {
+  it("follows account signals from a paused Space", async () => {
     const controller = new AbortController();
     const chat = vi.fn(followChatAlerts);
-    const followSpaceChanges = vi.fn(async function* () {
+    const followSpaceChanges = vi.fn(async function* (_scope: string) {
       yield "pages" as const;
       yield "integrationInventory" as const;
+      yield "pairedDevices" as const;
     });
     const followOrganizationChanges = vi.fn(async function* () {
       yield;
@@ -80,18 +82,20 @@ describe("notifications.subscribe space change signals", () => {
         (await stream.next()).value,
         (await stream.next()).value,
         (await stream.next()).value,
+        (await stream.next()).value,
       ]).toEqual(
         expect.arrayContaining([
           { type: "integrationInventory" },
+          { type: "pairedDevices" },
           { type: "organizations" },
           { type: "roster" },
         ]),
       );
       expect(chat).not.toHaveBeenCalled();
-      expect(followSpaceChanges).toHaveBeenCalledExactlyOnceWith(
+      expect(followSpaceChanges.mock.calls.map(([scope]) => scope)).toEqual([
         integrationInventoryScope(actor.userId),
-        expect.any(AbortSignal),
-      );
+        pairedDeviceChangesScope(actor.userId),
+      ]);
     } finally {
       controller.abort();
     }
@@ -102,6 +106,7 @@ describe("notifications.subscribe space change signals", () => {
     ["preferences", accountPreferencesChangesScope],
     ["vault", vaultChangesScope],
     ["integrationInventory", integrationInventoryScope],
+    ["pairedDevices", pairedDeviceChangesScope],
   ] as const)(
     "delivers opening %s signals only on the signed-in account's topic",
     async (kind, scopeForUser) => {

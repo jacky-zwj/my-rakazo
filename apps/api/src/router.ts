@@ -119,7 +119,10 @@ export interface RouterDeps {
   /** The deployment's wallet provider; absent hides purchases. */
   paymentWallet?: PaymentWalletProvider | null;
   /** The computers people paired, never this server's own screen; absent when none can be. */
-  userDevices?: Pick<UserDeviceGateway, "pairedSince">;
+  userDevices?: Pick<
+    UserDeviceGateway,
+    "pairedSince" | "phoneTakeoverPreview" | "phoneTakeoverApply" | "emulatorCatalog"
+  >;
   browserEgressEnabled?: boolean;
   prisma: PrismaClient;
   events: ThreadEvents;

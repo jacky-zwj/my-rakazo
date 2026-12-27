@@ -41,6 +41,7 @@ import {
   listVoicePreferences,
   newestVoiceCredentialOrder,
   pageChangesScope,
+  pairedDeviceChangesScope,
   personalModelIn,
   readEffectiveApprovalRules,
   removeApprovalRule,
@@ -55,6 +56,7 @@ import { getLogger } from "@rakazo/logging";
 import { aiConsentStatus, allowAiConsent, declineAiConsent } from "../account/ai-consent.js";
 import { desktopPresence, registerDesktopPush } from "../account/desktop-push.js";
 import { submitFeedback } from "../account/feedback.js";
+import { locationRoutes } from "../account/location-routes.js";
 import { analyticsRoutes } from "../analytics/analytics-routes.js";
 import {
   createAccessGrant,
@@ -156,6 +158,7 @@ export function accountRoutes(ctx: RouterContext) {
         return aiConsentStatus(deps, context.actor);
       }),
     },
+    location: locationRoutes(ctx),
     analytics: analyticsRoutes(ctx),
     health: os.health.handler(async () => ({ ok: true as const, version: "0.1.0" })),
     me: authed.me.handler(async ({ context }): Promise<Me> => meDto(deps, context.actor)),
@@ -559,6 +562,7 @@ export function accountRoutes(ctx: RouterContext) {
         const scopes: ChangeScopes = new Map([
           [integrationInventoryScope(userId), new Set(["integrationInventory"])],
         ]);
+        scopes.set(pairedDeviceChangesScope(userId), new Set(["pairedDevices"]));
         if (!context.spacePaused) {
           const local = new Set(SpaceChangeKind.options);
           scopes.set(spaceId, local);
@@ -567,6 +571,7 @@ export function accountRoutes(ctx: RouterContext) {
             if (scope) scopes.set(scope, new Set([kind]));
           };
           separate("integrationInventory");
+          separate("pairedDevices");
           separate("pages", pageChangesScope(userId));
           separate(
             "meetingCalendar",

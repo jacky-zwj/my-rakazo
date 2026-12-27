@@ -44,7 +44,6 @@ import {
   botInboundPath,
   botInboundUrl,
   disabledBuiltinToolSet,
-  mergeDisabledBuiltinTools,
   noneSkipped,
   resolveBotAvatarSet,
   VaultPolicy,
@@ -68,6 +67,7 @@ import {
   recordAuditEvent,
   recordSecurityEvent,
   runAsSystem,
+  savedBotTools,
   setBotAccess,
   setBotNotifyFor,
   settingsTarget,
@@ -464,9 +464,10 @@ export function botsRoutes(ctx: RouterContext) {
           conversationMode: modeChange ? input.conversationMode : undefined,
         });
         if (data.disabledBuiltinTools !== undefined) {
-          data.disabledBuiltinTools = mergeDisabledBuiltinTools(
+          data.disabledBuiltinTools = await savedBotTools(
+            deps.prisma,
+            existing,
             data.disabledBuiltinTools,
-            existing.disabledBuiltinTools,
             expectedTools,
           );
         }

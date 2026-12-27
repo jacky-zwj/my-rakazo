@@ -9,6 +9,10 @@ import {
   USER_DEVICE_LIMIT,
 } from "@rakazo/adapters";
 import {
+  EMULATOR_PAIRING_CODE_PATH,
+  EMULATOR_PAIRING_EXCHANGE_PATH,
+  emulatorPairingCodeResponse,
+  emulatorPairingResponse,
   USER_DEVICE_PAIR_PATH,
   USER_DEVICE_PATH,
   USER_DEVICE_SESSION_PATH,
@@ -108,6 +112,20 @@ describe.skipIf(!databaseUrl)("paired computers end with the sign-in that paired
       }),
     );
 
+  const issueEmulatorCode = (cookie = "", origin = webOrigin) =>
+    handles.app.request(EMULATOR_PAIRING_CODE_PATH, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin, cookie },
+      body: "{}",
+    });
+
+  const pairEmulator = (code: string) =>
+    handles.app.request(EMULATOR_PAIRING_EXCHANGE_PATH, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "Fixture emulator", code }),
+    });
+
   async function deviceFixture(
     userId: string,
     kind: "computer" | "mobile",
@@ -143,6 +161,74 @@ describe.skipIf(!databaseUrl)("paired computers end with the sign-in that paired
     expect(list.status).toBe(200);
     const { devices } = userDeviceListSchema.parse(await list.json());
     expect(devices.map((row) => row.deviceId)).toEqual([mine.deviceId, legacy.id]);
+  });
+
+  it("rotates emulator pairing links and gives a device credential to only one exchange", async () => {
+    const cookie = await (await newAccount()).signIn();
+    const desktop = await pair(cookie);
+    expect((await issueEmulatorCode()).status).toBe(401);
+    expect((await issueEmulatorCode(cookie, "https://untrusted.example.test")).status).toBe(403);
+    const issue = await issueEmulatorCode(cookie);
+    expect(issue.status).toBe(200);
+    expect(issue.headers.get("cache-control")).toBe("no-store");
+    const old = emulatorPairingCodeResponse.parse(await issue.json());
+    const next = emulatorPairingCodeResponse.parse(await (await issueEmulatorCode(cookie)).json());
+    expect((await pairEmulator(old.code)).status).toBe(401);
+    expect(Date.parse(next.expiresAt) - Date.now()).toBeLessThanOrEqual(5 * 60_000);
+
+    const redeemed = await Promise.all([pairEmulator(next.code), pairEmulator(next.code)]);
+    expect(redeemed.map(({ status }) => status).sort()).toEqual([201, 401]);
+    const paired = redeemed.find(({ status }) => status === 201)!;
+    expect(paired.headers.get("cache-control")).toBe("no-store");
+    expect(paired.headers.get("set-cookie")).toBeNull();
+    const { deviceId, token } = emulatorPairingResponse.parse(await paired.json());
+    const row = await runAsSystem("read emulator from the link fixture", () =>
+      handles.prisma.userDevice.findUniqueOrThrow({ where: { id: deviceId } }),
+    );
+    expect(row).toMatchObject({
+      userId: desktop.userId,
+      kind: "emulator",
+      sessionId: (await deviceState(desktop.deviceId)).sessionId,
+      tokenHash: hashUserDeviceToken(token),
+    });
+    const list = await handles.app.request(USER_DEVICE_PATH, { headers: { cookie } });
+    expect(userDeviceListSchema.parse(await list.json())).toMatchObject({
+      emulatorPairing: true,
+      devices: [{ deviceId: desktop.deviceId }],
+      emulators: [{ deviceId, name: "Fixture emulator" }],
+    });
+    expect(
+      (
+        await handles.app.request(USER_DEVICE_PATH, {
+          headers: { authorization: `Bearer ${token}` },
+        })
+      ).status,
+    ).toBe(401);
+    await auth("/sign-out", {}, cookie);
+    expect(await revokedAt(deviceId)).toBeInstanceOf(Date);
+  });
+
+  it("refuses expired emulator links and links whose issuing sign-in ended", async () => {
+    const owner = await newAccount();
+    const issuingCookie = await owner.signIn();
+    const otherCookie = await owner.signIn();
+    const { code: expiring } = emulatorPairingCodeResponse.parse(
+      await (await issueEmulatorCode(issuingCookie)).json(),
+    );
+    await runAsSystem("expire the one-time link fixture", () =>
+      handles.prisma.verification.updateMany({
+        where: { identifier: `emulator-pairing:${hashUserDeviceToken(expiring)}` },
+        data: { expiresAt: new Date(0) },
+      }),
+    );
+    expect((await pairEmulator(expiring)).status).toBe(401);
+    const { code } = emulatorPairingCodeResponse.parse(
+      await (await issueEmulatorCode(issuingCookie)).json(),
+    );
+    await auth("/sign-out", {}, issuingCookie);
+    expect((await pairEmulator(code)).status).toBe(401);
+    const list = await handles.app.request(USER_DEVICE_PATH, { headers: { cookie: otherCookie } });
+    expect(userDeviceListSchema.parse(await list.json()).emulators).toEqual([]);
   });
 
   it("binds an unbound legacy computer to the current sign-in", async () => {
