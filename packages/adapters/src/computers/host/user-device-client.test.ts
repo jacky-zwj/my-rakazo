@@ -6,14 +6,18 @@ import https from "node:https";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { USER_DEVICE_CONNECT_PATH } from "@rakazo/contracts";
+import { USER_DEVICE_CONNECT_PATH, USER_EMULATOR_CONNECT_PATH } from "@rakazo/contracts";
 import type { Deferred } from "@rakazo/core/test-async";
 import { deferred } from "@rakazo/core/test-async";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WebSocket } from "ws";
 import { WebSocketServer } from "ws";
 import type { UserDeviceClient } from "./user-device-client.js";
-import { startUserDeviceClient, USER_DEVICE_MAX_MESSAGE_BYTES } from "./user-device-client.js";
+import {
+  startPairedPhoneClient,
+  startUserDeviceClient,
+  USER_DEVICE_MAX_MESSAGE_BYTES,
+} from "./user-device-client.js";
 
 const token = "device-token";
 const nodeEnv: Record<string, string> = process.versions.electron
@@ -50,7 +54,7 @@ describe("user device client", () => {
       upgrades.push(request);
       if (
         reject401 ||
-        request.url !== USER_DEVICE_CONNECT_PATH ||
+        (request.url !== USER_DEVICE_CONNECT_PATH && request.url !== USER_EMULATOR_CONNECT_PATH) ||
         request.headers.authorization !== `Bearer ${token}`
       ) {
         const why = refusedBecause ? `x-rakazo-device-revoked: ${refusedBecause}\r\n` : "";
@@ -155,6 +159,55 @@ describe("user device client", () => {
       .map((frame) => frame.frame.value);
     expect(values).toContainEqual({ type: "stdout", data: "hi" });
     expect(values.at(-1)).toMatchObject({ type: "exit", code: 0 });
+  });
+
+  it("refuses shell requests on a phone connection and cancels active phone work", async () => {
+    const started = deferred<AbortSignal>();
+    const stopped = deferred<void>();
+    client = startPairedPhoneClient({
+      serverUrl,
+      token,
+      onRevoked: revoked,
+      async phone(_request, signal) {
+        started.resolve(signal);
+        await once(signal, "abort");
+        stopped.resolve();
+        return { status: "unknown" };
+      },
+    });
+    const ws = await connection();
+    const received = frames(ws);
+    expect(upgrades[0]?.url).toBe(USER_EMULATOR_CONNECT_PATH);
+    ws.send(
+      JSON.stringify({
+        type: "request",
+        id: "desktop",
+        request: { method: "execute", botId: "bot", command: { argv: ["unavailable"] } },
+      }),
+    );
+    await until(() => received.some((reply) => reply.id === "desktop"));
+    expect(received[0]?.frame).toEqual({
+      error: "Desktop operations are unavailable on this device",
+    });
+    ws.send(
+      JSON.stringify({
+        type: "request",
+        id: "observe",
+        request: {
+          method: "phoneObserve",
+          botId: "bot",
+          spaceId: "space",
+          bindingId: "binding",
+          runId: "run",
+          control: { generation: 1, runFence: 1, expiresAt: "2099-01-01T00:00:00.000Z" },
+        },
+      }),
+    );
+    const signal = await started.promise;
+    ws.send(JSON.stringify({ type: "cancel", id: "observe" }));
+    await stopped.promise;
+    expect(signal.aborted).toBe(true);
+    expect(received).toHaveLength(1);
   });
 
   it("checks desktop approval while all browser tunnel slots are occupied", async () => {

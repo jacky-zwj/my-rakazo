@@ -292,6 +292,7 @@ export function selectBuiltinToolsForRun(options: {
   /** One of their paired phones lets bots read its app usage. */
   macApps?: boolean;
   phoneAppUsage?: boolean;
+  phoneNavigationApps?: readonly { name: string; textInput?: true }[];
   /** The bot has an email address and this run is its owner's own, outside any group or channel. */
   emailInbox?: boolean;
   /** This server receives email and the bot has no address yet. */
@@ -300,6 +301,10 @@ export function selectBuiltinToolsForRun(options: {
   emailSend?: boolean;
 }) {
   const disabled = disabledBuiltinToolSet(options.disabledBuiltinTools);
+  // A bot drives its phone or a computer's screen, never both.
+  const onPhone = Boolean(options.phoneNavigationApps?.length);
+  const userComputer = !onPhone && Boolean(options.userComputer);
+  const userComputerScreen = !onPhone && Boolean(options.userComputerScreen);
   const ownerStartedRun = isOwnerStartedRun(
     options.trigger,
     Boolean(options.followUpFromUser),
@@ -321,6 +326,8 @@ export function selectBuiltinToolsForRun(options: {
     options.trigger !== BACKGROUND_HELPER_TRIGGER &&
     !isBackgroundRunTrigger(options.trigger);
   const builtins = builtinAgentTools.map((tool) => {
+    if (tool.name === PHONE_NAVIGATION_TOOL)
+      return phoneNavigationTool(options.phoneNavigationApps);
     if (options.trigger === "bot_message") {
       // Keep delegated tool surfaces identical across peer intents (request/question/result/status)
       // so switching intents on the same thread does not invalidate prompt caches.
@@ -362,6 +369,7 @@ export function selectBuiltinToolsForRun(options: {
       !disabled.has(tool.name) &&
       (tool.name !== "browser_run" || !disabled.has("shell")) &&
       (options.computerAvailable !== false || !COMPUTER_TOOL_NAMES.has(tool.name)) &&
+      (!onPhone || !COMPUTER_SCREEN_TOOLS.has(tool.name)) &&
       ((ownerStartedRun && options.devSandboxesAvailable === true) ||
         tool.name !== DEV_SANDBOX_TOOL) &&
       (options.trigger !== "created" || CREATED_RUN_TOOL_NAMES.has(tool.name)) &&
@@ -398,15 +406,17 @@ export function selectBuiltinToolsForRun(options: {
       (emailMailbox || !EMAIL_INBOX_TOOL_NAMES.has(tool.name)) &&
       ((emailMailbox && options.emailSend) || tool.name !== "send_email") &&
       (emailClaimOffered || tool.name !== "claim_email_address") &&
-      (options.userComputer || tool.name !== "user_computer_shell") &&
-      (options.userComputer || options.userComputerScreen || tool.name !== "user_computer_list") &&
-      (options.userComputerScreen || !USER_COMPUTER_SCREEN_TOOLS.has(tool.name)) &&
-      ((options.macApps &&
+      (userComputer || tool.name !== "user_computer_shell") &&
+      (userComputer || userComputerScreen || tool.name !== "user_computer_list") &&
+      (userComputerScreen || !USER_COMPUTER_SCREEN_TOOLS.has(tool.name)) &&
+      ((!onPhone &&
+        options.macApps &&
         ownChatRun &&
         (options.trigger === "user" || options.trigger === "follow_up") &&
         !options.voiceCall) ||
         !MAC_APP_NAMES.has(tool.name)) &&
       (options.phoneAppUsage || tool.name !== PHONE_APP_USAGE_TOOL) &&
+      (options.phoneNavigationApps?.length || tool.name !== PHONE_NAVIGATION_TOOL) &&
       ((options.phoneCallsEnabled && ownChatRun && !options.voiceCall) ||
         tool.name !== "call_user") &&
       (options.placeCallsEnabled || tool.name !== "place_call") &&
@@ -509,6 +519,13 @@ export const PAGE_BROWSER_TOOL_NAMES = new Set([
   "browser_act",
   "browser_run",
 ]);
+/** What a bot drives on a computer's screen. A bot with a phone does none of it. */
+const COMPUTER_SCREEN_TOOLS: ReadonlySet<string> = new Set([
+  "computer_observe",
+  "computer_act",
+  "request_takeover",
+  ...PAGE_BROWSER_TOOL_NAMES,
+]);
 
 /** Built-in tools that run on, read from, or write to the bot's own computer. */
 export const COMPUTER_TOOL_NAMES: ReadonlySet<string> = new Set([
@@ -561,3 +578,8 @@ export function followUpsOffered(
     FOLLOW_UP_TOOL_NAMES.every((name) => tools.some((tool) => tool.name === name))
   );
 }
+
+import {
+  PHONE_NAVIGATION_TOOL,
+  phoneNavigationTool,
+} from "../phone/phone-navigation.tool-definition.js";

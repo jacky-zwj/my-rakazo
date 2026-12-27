@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { USER_COMPUTER_SCREEN_TOOLS } from "../../computers/host/user-computer-tools.js";
 import { agentConnectionTools } from "../../tools/builtin.tool-definition.js";
 import {
   BUILTIN_AGENT_TOOL_NAMES,
@@ -342,5 +343,39 @@ describe("selectBuiltinToolsForRun", () => {
         offered,
       ).browser_run,
     ).toContain("shell");
+  });
+
+  it("gives a bot with a phone no computer to drive, on a screen or its owner's, and keeps its own files", () => {
+    const select = (phoneNavigationApps?: readonly { name: string }[]) =>
+      selectBuiltinToolsForRun({
+        computerAvailable: true,
+        graphicalToolsAllowed: true,
+        pageBrowserAllowed: true,
+        groupId: null,
+        trigger: "user",
+        semanticMemoryEnabled: false,
+        messagingChannelRun: false,
+        userComputer: true,
+        userComputerScreen: true,
+        phoneNavigationApps,
+      }).map((tool) => tool.name);
+    const withoutPhone = select();
+    const withPhone = select([{ name: "bilibili" }]);
+    const computers = [
+      "computer_observe",
+      "computer_act",
+      "request_takeover",
+      "browser_navigate",
+      ...USER_COMPUTER_SCREEN_TOOLS,
+    ];
+
+    for (const name of computers) expect(withoutPhone).toContain(name);
+    for (const name of computers) expect(withPhone).not.toContain(name);
+    expect(withPhone).not.toContain("user_computer_shell");
+    expect(withPhone).not.toContain("user_computer_list");
+    expect(withPhone).toContain("phone_task");
+    // Its own files and shell are where a run works, not a computer it opens.
+    expect(withPhone).toContain("shell");
+    expect(withPhone).toContain("read_file");
   });
 });

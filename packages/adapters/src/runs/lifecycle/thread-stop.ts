@@ -17,6 +17,7 @@ import { screenLeaseIdForRun } from "../../computers/computer-execution-lease.js
 import { cancelComputerRunWork } from "../../computers/computer-idle.js";
 import { toComputerRef } from "../../computers/screens/computer-support.js";
 import { returnHelperOutcome } from "../../tasks/background-helpers.js";
+import { finishStoppedPhoneNavigation } from "../phone/phone-navigation-record.js";
 
 type StopTarget =
   | { kind: "bot"; botId: string; threadId: string }
@@ -120,6 +121,8 @@ export function cancelThreadRuns(
         });
     const ids = cancelled.map((run) => run.id);
     if (!routineRun) await clearEndedRunState(tx, ids);
+    const phoneNotes =
+      target.kind === "bot" ? await finishStoppedPhoneNavigation(tx, ids) : undefined;
     if (!scope) {
       await tx.steeringMessage.deleteMany({
         where: {
@@ -176,12 +179,18 @@ export function cancelThreadRuns(
     ];
     const notes = [
       ...routineNotes,
-      ...(note && cancelled.some((run) => !named(run))
+      ...cancelled.flatMap((run) => {
+        const phoneNote = phoneNotes?.get(run.id);
+        return phoneNote && run.threadId === target.threadId
+          ? [{ botId: run.botId, ...phoneNote }]
+          : [];
+      }),
+      ...(note && cancelled.some((run) => !named(run) && !phoneNotes?.has(run.id))
         ? [{ botId: note.botId, text: STOPPED_BY_MESSAGE_NOTE }]
         : []),
     ];
-    for (const { botId, text } of notes) {
-      const blocks: MessageBlock[] = [{ kind: "meta", text }];
+    for (const { botId, ...details } of notes) {
+      const blocks: MessageBlock[] = [{ kind: "meta", ...details }];
       const message = await createThreadMessageInTransaction(tx, {
         threadId: target.threadId,
         role: "system",

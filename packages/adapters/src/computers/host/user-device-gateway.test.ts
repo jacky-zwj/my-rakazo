@@ -3,13 +3,14 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { connect } from "node:net";
 import type { Duplex } from "node:stream";
-import { USER_DEVICE_CONNECT_PATH } from "@rakazo/contracts";
+import { USER_DEVICE_CONNECT_PATH, USER_EMULATOR_CONNECT_PATH } from "@rakazo/contracts";
 import { deferred } from "@rakazo/core/test-async";
 import type { PrismaClient } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 import { routeSourceAddress } from "../../devices/transport/desktop-forwarding.js";
+import { phoneDeviceRequest } from "../../devices/transport/phone-device-protocol.js";
 import type { HostComputerRequest } from "./host-computer-protocol.js";
 import type { UserDeviceSocket } from "./user-device-gateway.js";
 import {
@@ -18,6 +19,7 @@ import {
   USER_DEVICE_FORWARD_PATH,
   USER_DEVICE_OFFLINE_MESSAGE,
   UserDeviceHub,
+  UserDeviceOfflineError,
   UserDevices,
   userDeviceBearer,
   userDeviceForwardBody,
@@ -662,6 +664,143 @@ describe("user device gateway from another process", () => {
     ]);
   });
 
+  it("routes phone work to the explicit pairing and treats an interrupted write as uncertain", async () => {
+    const { hub, prisma, deviceRows } = setup();
+    const phone = {
+      ...device,
+      id: "android-gateway",
+      name: "Test AVD",
+      platform: "emulator",
+      emulator: true as const,
+    };
+    deviceRows.set(phone.id, { ...deviceRows.get(device.id)!, ...phone, kind: "emulator" });
+    const desktop = new FakeSocket();
+    const socket = new FakeSocket();
+    await hub.attach(device, desktop);
+    await hub.attach(phone, socket);
+    const worker = new UserDevices({
+      prisma,
+      forwardSecret: secret,
+      fetch: forwarding(hub).fetcher,
+    });
+    const binding = {
+      userId: phone.userId,
+      deviceId: phone.id,
+      spaceId: "space",
+      botId: "bot",
+      bindingId: "binding",
+      control: { runId: "run", generation: 1, runFence: 1, expiresAt: "2099-01-01T00:00:00.000Z" },
+    };
+    Object.assign(prisma, {
+      run: {
+        findFirst: async ({
+          where,
+        }: {
+          where: { bot: { phoneBinding: { device: { phoneControl: { generation: number } } } } };
+        }) => (where.bot.phoneBinding.device.phoneControl.generation === 1 ? { id: "run" } : null),
+      },
+    });
+    const signal = AbortSignal.timeout(5_000);
+    const remote = worker.phoneDevice(binding);
+    const observed = remote.observe(signal);
+    const observe = await socket.nextRequest();
+    expect(observe.request).toMatchObject({ method: "phoneObserve", bindingId: "binding" });
+    const frame = {
+      frameId: "4e951aa7-1a45-4389-acf7-979ff67be227",
+      foregroundApp: "com.android.settings",
+      capturedAt: "2026-01-01T00:00:00.000Z",
+      mimeType: "image/png",
+      image: "aW1hZ2U=",
+      width: 1,
+      height: 1,
+    };
+    socket.reply(observe.id, { value: frame });
+    socket.reply(observe.id, { done: true });
+    await expect(observed).resolves.toMatchObject({
+      frameId: frame.frameId,
+      image: Buffer.from("image"),
+    });
+    const stale = worker.phoneDevice({
+      ...binding,
+      control: { ...binding.control, generation: 2 },
+    });
+    await expect(stale.act(frame.frameId, { kind: "back" }, signal)).resolves.toEqual({
+      status: "not_applied",
+      reason: "not_authorized",
+    });
+    expect(socket.sent).toHaveLength(1);
+
+    const applied = remote.act(frame.frameId, { kind: "back" }, signal);
+    const apply = await socket.nextRequest();
+    expect(apply.request).toMatchObject({ method: "phoneApply", frameId: frame.frameId });
+    socket.reply(apply.id, { value: { status: "applied" } });
+    socket.terminate();
+    await expect(applied).resolves.toEqual({ status: "unknown" });
+    const reconnected = new FakeSocket();
+    await hub.attach(phone, reconnected);
+    const offline = expect(remote.observe(signal)).rejects.toBeInstanceOf(UserDeviceOfflineError);
+    await reconnected.nextRequest();
+    reconnected.terminate();
+    await offline;
+    expect(desktop.sent).toHaveLength(0);
+    await expect(
+      worker.phoneDevice({ ...binding, userId: "other" }).observe(signal),
+    ).rejects.toThrow("The paired phone gateway is offline");
+  });
+
+  it("sends a run's reported location as the coordinates the gateway's schema reads", async () => {
+    const { hub, prisma, deviceRows } = setup();
+    const phone = {
+      ...device,
+      id: "android-gateway",
+      name: "Test AVD",
+      platform: "emulator",
+      emulator: true as const,
+    };
+    deviceRows.set(phone.id, { ...deviceRows.get(device.id)!, ...phone, kind: "emulator" });
+    const socket = new FakeSocket();
+    await hub.attach(phone, socket);
+    const worker = new UserDevices({
+      prisma,
+      forwardSecret: secret,
+      fetch: forwarding(hub).fetcher,
+    });
+    Object.assign(prisma, { run: { findFirst: async () => ({ id: "run" }) } });
+    const remote = worker.phoneDevice({
+      userId: phone.userId,
+      deviceId: phone.id,
+      spaceId: "space",
+      botId: "bot",
+      bindingId: "binding",
+      control: { runId: "run", generation: 1, runFence: 1, expiresAt: "2099-01-01T00:00:00.000Z" },
+      location: {
+        latitude: 32.0562,
+        longitude: 118.7778,
+        accuracyMeters: 12,
+        capturedAt: "2026-12-27T07:00:00.000Z",
+      },
+    });
+    const observed = remote.observe(AbortSignal.timeout(5_000));
+    const { id, request } = await socket.nextRequest();
+    // Read by the gateway's own client, which leaves a request with a field it does not know unanswered.
+    expect(phoneDeviceRequest.parse(request)).toMatchObject({
+      method: "phoneObserve",
+      location: { latitude: 32.0562, longitude: 118.7778 },
+    });
+    const frame = {
+      frameId: "4e951aa7-1a45-4389-acf7-979ff67be227",
+      foregroundApp: "com.android.settings",
+      capturedAt: "2026-01-01T00:00:00.000Z",
+      mimeType: "image/png",
+      image: "aW1hZ2U=",
+      width: 1,
+      height: 1,
+    };
+    socket.reply(id, { value: frame });
+    socket.reply(id, { done: true });
+    await expect(observed).resolves.toMatchObject({ frameId: frame.frameId });
+  });
+
   it("carries a device disconnect back as an error", async () => {
     const { hub, prisma } = setup();
     const socket = new FakeSocket();
@@ -738,7 +877,14 @@ describe("user device gateway from another process", () => {
 
 describe("device socket upgrade", () => {
   it("accepts a valid token on the connect path and rejects everything else", async () => {
-    const { hub, devices } = setup();
+    const { hub, devices, deviceRows } = setup();
+    const emulatorToken = "b".repeat(64);
+    deviceRows.set("emulator", {
+      ...deviceRows.get(device.id)!,
+      id: "emulator",
+      kind: "emulator",
+      tokenHash: hashUserDeviceToken(emulatorToken),
+    });
     const server = createServer();
     server.on("upgrade", hub.handleUpgrade);
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -758,6 +904,9 @@ describe("device socket upgrade", () => {
     try {
       expect(await status(USER_DEVICE_CONNECT_PATH, "c".repeat(64))).toBe(401);
       expect(await status("/other", "a".repeat(64))).toBe(404);
+      expect(await status(USER_DEVICE_CONNECT_PATH, emulatorToken)).toBe(401);
+      expect(await status(USER_EMULATOR_CONNECT_PATH, "a".repeat(64))).toBe(401);
+      expect(await status(USER_EMULATOR_CONNECT_PATH, emulatorToken)).toBe(101);
 
       const ws = new WebSocket(`${base}${USER_DEVICE_CONNECT_PATH}`, {
         headers: { authorization: `Bearer ${"a".repeat(64)}` },

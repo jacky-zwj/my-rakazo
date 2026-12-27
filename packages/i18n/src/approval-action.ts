@@ -1,5 +1,5 @@
-import { t } from "@lingui/core/macro";
-import type { ActionApprovalRule, ToolApprovalValue } from "@rakazo/contracts";
+import { plural, t } from "@lingui/core/macro";
+import type { ActionApprovalRule, MessageBlock, ToolApprovalValue } from "@rakazo/contracts";
 import {
   ALWAYS_ALLOW_BATCH_LABEL,
   ALWAYS_ALLOW_COMMANDS_LABEL,
@@ -27,6 +27,70 @@ export function alwaysAllowActionLabel(label: string, site?: string): string {
 /** The approval answer that saves an Always allow for every site. */
 export function allowEverySiteLabel(): string {
   return t`Allow every site`;
+}
+
+export function phoneTakeoverActionLabel(id: string): string {
+  return id === "allow" ? t`Resume phone task` : t`End phone task`;
+}
+
+export function phoneTakeoverAnswerLabel(answer: string | undefined): string {
+  return answer === "deny" ? t`End requested` : t`Resume requested`;
+}
+
+export function phoneTakeoverTitle(): string {
+  return t`Take over the Android emulator`;
+}
+
+export function threadNoticeText(block: Extract<MessageBlock, { kind: "meta" }>): string {
+  if (!block.phoneStop) return block.text;
+  const { applied, uncertain } = block.phoneStop;
+  const title = t`Phone task stopped.`;
+  if (applied === undefined) return `${title} ${t`The device outcome is uncertain.`}`;
+  const confirmed =
+    applied === 0
+      ? t`No device actions were confirmed.`
+      : plural(applied, {
+          one: "The device acknowledged # action.",
+          other: "The device acknowledged # actions.",
+        });
+  return uncertain
+    ? `${title} ${confirmed} ${t`The outcome of the last action is uncertain.`}`
+    : `${title} ${confirmed}`;
+}
+
+export function phoneSnapshotActionLabel(status: "idle" | "loading" | "ready" | "unavailable") {
+  switch (status) {
+    case "ready":
+      return t`Refresh snapshot`;
+    case "loading":
+      return t`Loading snapshot…`;
+    case "unavailable":
+      return t`Try snapshot again`;
+    default:
+      return t`View phone snapshot`;
+  }
+}
+
+export function phoneSnapshotUnavailable(): string {
+  return t`Phone snapshot unavailable. You can still use the emulator window.`;
+}
+
+export function phoneControlLabel(): string {
+  return t`Control phone here`;
+}
+
+export function phoneControlHint(): string {
+  return t`Tap or swipe on the snapshot.`;
+}
+
+export function phoneControlUnavailable(): string {
+  return t`Phone control unavailable. You can still use the emulator window.`;
+}
+
+export function phoneControlFeedback(status: "unknown" | "not_applied"): string {
+  return status === "unknown"
+    ? t`The phone did not confirm the action. Check the snapshot before trying again.`
+    : t`The phone did not apply the action. Check the refreshed snapshot.`;
 }
 
 /** A saved rule's name in the approval settings. */

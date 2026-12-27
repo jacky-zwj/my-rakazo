@@ -341,6 +341,7 @@ export interface RunSource {
 }
 
 export interface RunTools {
+  phoneNavigation?: Awaited<ReturnType<typeof loadPhoneRunBinding>>;
   offered: ConnectorTool[];
   builtins: ConnectorTool[];
   connector: Map<string, ConnectorTool>;
@@ -793,3 +794,5 @@ export function chatResourceScope(owner: {
     AND: [{ OR: [{ memberUserId: null }, ...(memberUserId ? [{ memberUserId }] : [])] }],
   };
 }
+
+import type { loadPhoneRunBinding } from "../phone/phone-run-binding.js";

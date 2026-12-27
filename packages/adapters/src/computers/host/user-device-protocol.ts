@@ -1,5 +1,16 @@
-import type { UserDeviceSummary } from "@rakazo/contracts";
+import type { PhoneDevice } from "@rakazo/adapter-kit";
+import type {
+  PhoneActionResult,
+  PhoneGatewayCatalog,
+  PhoneTakeoverApplyInput,
+  PhoneTakeoverPreviewInput,
+  PhoneTakeoverScreenFrame,
+  UserDeviceSummary,
+} from "@rakazo/contracts";
+import type { PhoneControlTarget, PhoneRunControl, PhoneTakeoverScope } from "@rakazo/db";
 import { z } from "zod";
+import type { PhoneDeviceRequest } from "../../devices/transport/phone-device-protocol.js";
+import { phoneDeviceRequest } from "../../devices/transport/phone-device-protocol.js";
 import type { HostComputerRequest } from "./host-computer-protocol.js";
 import { hostComputerRequest } from "./host-computer-protocol.js";
 
@@ -8,11 +19,27 @@ export const userDeviceRevokeReason = z.enum(["session-ended"]);
 export const USER_DEVICE_REVOKED_HEADER = "x-rakazo-device-revoked";
 export type UserDeviceRevokeReason = z.infer<typeof userDeviceRevokeReason>;
 
+export const pairedDeviceRequest = z.union([phoneDeviceRequest, hostComputerRequest]);
+export type PairedDeviceRequest = z.infer<typeof pairedDeviceRequest>;
+
+export function isPhoneDeviceRequest(request: PairedDeviceRequest): request is PhoneDeviceRequest {
+  return (
+    request.method === "phoneLive" ||
+    request.method === "phoneCatalog" ||
+    request.method === "phoneCheck" ||
+    request.method === "phoneObserve" ||
+    request.method === "phoneApply" ||
+    request.method === "phonePreview" ||
+    request.method === "phoneManualApply" ||
+    request.method === "phoneControl"
+  );
+}
+
 export const userDeviceServerMessage = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("request"),
     id: z.string().min(1).max(64),
-    request: hostComputerRequest,
+    request: pairedDeviceRequest,
   }),
   z.object({ type: z.literal("cancel"), id: z.string().min(1).max(64) }),
   // "session-ended": the sign-in that paired it ended, so the next sign-in pairs again.
@@ -37,6 +64,25 @@ export type UserComputerSummary = UserDeviceSummary & Pick<UserDevice, "screenOn
 
 /** How runs reach the requesting user's connected device, from any API or worker process. */
 export interface UserDeviceGateway {
+  emulatorCatalog?(
+    userId: string,
+    deviceId: string,
+    signal: AbortSignal,
+  ): Promise<PhoneGatewayCatalog | null>;
+  phoneDevice?(binding: PhoneControlTarget & { control: PhoneRunControl }): PhoneDevice;
+  phoneTakeoverPreview?(
+    scope: PhoneTakeoverScope & PhoneTakeoverPreviewInput,
+    signal: AbortSignal,
+  ): Promise<PhoneTakeoverScreenFrame | null>;
+  phoneTakeoverApply?(
+    scope: PhoneTakeoverScope & PhoneTakeoverApplyInput,
+    signal: AbortSignal,
+  ): Promise<PhoneActionResult>;
+  setPhoneManualControl?(
+    target: PhoneControlTarget & { generation: number },
+    operation: "hold" | "release",
+    signal: AbortSignal,
+  ): Promise<boolean>;
   /** The earliest-paired connected computer when omitted; an explicit unavailable id never falls back. */
   connected(userId: string, deviceId?: string): Promise<UserDevice | null>;
   /** Paired, allowed computers, including connection status and the omitted-id binding. */

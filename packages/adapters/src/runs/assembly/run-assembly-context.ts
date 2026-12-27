@@ -270,6 +270,7 @@ export async function createRunContext(
       heldForTakeover,
     },
     tools: {
+      phoneNavigation: parts.capabilities.phoneNavigation,
       offered: tools,
       builtins: strategicBuiltins,
       connector: connectorTools,

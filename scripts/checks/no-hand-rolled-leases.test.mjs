@@ -33,6 +33,9 @@ const EXISTING = new Set([
   // process that took it (a takeover keeps it for hours and a later worker takes it back by run id),
   // it is taken inside other transactions, and those transactions end it by run id.
   "ComputerExecutionLease.fence",
+  // A phone gateway accepts input across requests from any worker. Bind its control generation
+  // to the current Run fence so recovery replaces the old holder and manual takeover can revoke it.
+  "PhoneControlLease.runFence",
   // Parallel commands and template saves share a count across workers. An exclusive
   // withLease would serialize them. The generation identifies which count to decrement.
   "DevSandbox.claimGeneration",

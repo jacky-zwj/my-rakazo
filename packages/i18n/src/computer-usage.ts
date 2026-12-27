@@ -6,10 +6,67 @@ import type {
   ComputerMode,
   ComputerSize,
   ComputerUpdate,
+  EmulatorBindingView,
+  EmulatorCheckStatus,
   RpcOutput,
+  UserEmulatorSummary,
 } from "@rakazo/contracts";
 import { AWAKE_HOURS, COMPUTER_SIZE_SPECS, computerSizeUsageRate } from "@rakazo/contracts";
 import { computerUpdateNeedsAttention } from "@rakazo/core";
+
+export function emulatorLabels({ connected, botName }: UserEmulatorSummary) {
+  return {
+    connection: connected ? t`Gateway connected` : t`Offline`,
+    binding: botName ? t`Bound to ${botName}` : t`No bot bound`,
+  };
+}
+
+export function removeEmulatorDescription() {
+  return t`Bots will lose access to this emulator.`;
+}
+
+export function emulatorPairingInstructions() {
+  const command = "pnpm phone:pair <credentials-file>";
+  return t`On the Linux host, run ${command} and paste the link within 5 minutes.`;
+}
+
+export function emulatorPairingExpired() {
+  return t`This link expired. Open Pair emulator for a new link.`;
+}
+
+export function emulatorCheckMessage(status: EmulatorCheckStatus) {
+  switch (status) {
+    case "ready":
+      return t`The emulator is running and reachable.`;
+    case "starting":
+      return t`Android is still starting. Try again once it has booted.`;
+    case "unreachable":
+      return t`The gateway could not reach the configured emulator. Check it on the host.`;
+    case "offline":
+      return t`The emulator gateway is offline. Start it on the host and try again.`;
+    case "not_bound":
+      return t`Bind this emulator to a bot on the host before testing.`;
+    case "binding_changed":
+      return t`Start the emulator gateway with the current binding and try again.`;
+    case "busy":
+      return t`A connection test is already running.`;
+    case "unconfirmed":
+      return t`The gateway did not confirm the connection. Try again.`;
+  }
+}
+
+export function emulatorBindingProblem(state: EmulatorBindingView["state"]) {
+  switch (state) {
+    case "other_space":
+      return t`Open the space that owns this binding.`;
+    case "gateway_unavailable":
+      return t`Connect a gateway configured for in-app binding.`;
+    case "needs_model":
+      return t`Choose a connected phone model for the Computer role in Models.`;
+    case "ready":
+      return null;
+  }
+}
 
 export function computerUpdateLabels(): Record<ComputerUpdate["stage"], string> {
   return {

@@ -1,10 +1,34 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
-import type { UserDeviceSummary } from "@rakazo/contracts";
-import { PAIRED_DEVICE_KIND, USER_DEVICE_CONNECT_PATH } from "@rakazo/contracts";
-import type { PrismaClient } from "@rakazo/db";
-import { runAsSystem } from "@rakazo/db";
+import type {
+  EmulatorCheckStatus,
+  LocationFix,
+  PhoneActionResult,
+  PhoneGatewayCatalog,
+  PhoneTakeoverAction,
+  PhoneTakeoverApplyInput,
+  PhoneTakeoverPreviewInput,
+  UserDeviceSummary,
+  UserEmulatorSummary,
+} from "@rakazo/contracts";
+import {
+  PAIRED_DEVICE_KIND,
+  phoneActionResult,
+  phoneGatewayCatalog,
+  phoneTakeoverScreenFrame,
+  USER_DEVICE_CONNECT_PATH,
+  USER_EMULATOR_CONNECT_PATH,
+} from "@rakazo/contracts";
+import { deadlineSignal } from "@rakazo/core";
+import type {
+  PhoneControlTarget,
+  PhoneRunControl,
+  PhoneTakeoverScope,
+  PrismaClient,
+  ThreadEvents,
+} from "@rakazo/db";
+import { pairedDeviceChangesScope, readPhoneTakeoverTarget, runAsSystem } from "@rakazo/db";
 import { bestEffort, getLogger } from "@rakazo/logging";
 import { WebSocketServer } from "ws";
 import { revokeSignedOut } from "../../devices/registry/paired-device-session-revocation.js";
@@ -23,14 +47,30 @@ import {
   MAX_MESSAGE_BYTES,
   UserDeviceOfflineError,
 } from "../../devices/transport/desktop-forwarding.js";
+import {
+  createPairedPhoneDevice,
+  singlePhoneReply,
+} from "../../devices/transport/paired-phone-device.js";
+import { phoneDeviceCheckStatus } from "../../devices/transport/phone-device-protocol.js";
+import {
+  ownedEmulator,
+  phoneRequestAllowed,
+  readEmulatorCheckBinding,
+  visibleEmulatorBinding,
+} from "../../devices/transport/phone-request-access.js";
 import type { HostComputerFrame, HostComputerRequest } from "./host-computer-protocol.js";
 import { HOST_COMPUTER_MAX_BYTES, hostComputerDeadlineMs } from "./host-computer-protocol.js";
 import type {
+  PairedDeviceRequest,
   UserDevice,
   UserDeviceGateway,
   UserDeviceRevokeReason,
 } from "./user-device-protocol.js";
-import { USER_DEVICE_REVOKED_HEADER, userDeviceClientMessage } from "./user-device-protocol.js";
+import {
+  isPhoneDeviceRequest,
+  USER_DEVICE_REVOKED_HEADER,
+  userDeviceClientMessage,
+} from "./user-device-protocol.js";
 
 export type { UserDeviceRoute } from "../../devices/transport/desktop-forwarding.js";
 export {
@@ -50,6 +90,8 @@ export const USER_DEVICE_LIMIT = 10;
 const PING_INTERVAL_MS = 25_000;
 /** Command routing treats a connection past this cutoff as offline. */
 const STALE_AFTER_MS = 3 * PING_INTERVAL_MS;
+const PHONE_CHECK_TIMEOUT_MS = 6_000;
+const PHONE_CATALOG_TIMEOUT_MS = 3_000;
 
 export function createUserDeviceToken(): string {
   return randomBytes(32).toString("hex");
@@ -81,7 +123,10 @@ interface AuthenticatedDevice {
   userId: string;
   name: string;
   platform: string;
+  emulator?: true;
 }
+
+type SocketDeviceKind = typeof PAIRED_DEVICE_KIND.computer | typeof PAIRED_DEVICE_KIND.emulator;
 
 interface LiveDevice {
   device: AuthenticatedDevice;
@@ -118,6 +163,7 @@ export class UserDeviceHub {
       prisma: PrismaClient;
       address: string;
       pingIntervalMs?: number;
+      publishSpaceChange?: ThreadEvents["publishSpaceChange"];
     },
   ) {
     this.address = deps.address;
@@ -132,13 +178,14 @@ export class UserDeviceHub {
   /** The device a token belongs to, or why it was turned away. */
   private async lookup(
     header: string | null | undefined,
+    kind: SocketDeviceKind = PAIRED_DEVICE_KIND.computer,
   ): Promise<{ device?: AuthenticatedDevice; reason?: UserDeviceRevokeReason }> {
     const token = userDeviceBearer(header);
     if (!token) return {};
     const hash = hashUserDeviceToken(token);
     const device = await runAsSystem("authenticate a user device", () =>
       this.deps.prisma.userDevice.findUnique({
-        where: { tokenHash: hash, kind: PAIRED_DEVICE_KIND.computer },
+        where: { tokenHash: hash, kind },
         select: {
           id: true,
           userId: true,
@@ -162,6 +209,7 @@ export class UserDeviceHub {
         userId: device.userId,
         name: device.name,
         platform: device.platform,
+        ...(kind === PAIRED_DEVICE_KIND.emulator ? { emulator: true } : {}),
       },
     };
   }
@@ -180,8 +228,13 @@ export class UserDeviceHub {
       );
     };
     const path = new URL(request.url ?? "/", "http://device").pathname;
-    if (path !== USER_DEVICE_CONNECT_PATH || this.closed) return reject(404, "Not Found");
-    void this.lookup(request.headers.authorization)
+    if ((path !== USER_DEVICE_CONNECT_PATH && path !== USER_EMULATOR_CONNECT_PATH) || this.closed)
+      return reject(404, "Not Found");
+    const kind =
+      path === USER_EMULATOR_CONNECT_PATH
+        ? PAIRED_DEVICE_KIND.emulator
+        : PAIRED_DEVICE_KIND.computer;
+    void this.lookup(request.headers.authorization, kind)
       .then(({ device, reason }) => {
         if (!device) return reject(401, "Unauthorized", reason);
         socket.off("error", onError);
@@ -246,7 +299,12 @@ export class UserDeviceHub {
     if (current?.revokedAt) this.disconnect(device.id, revokeReason(current.revokedBy));
     else if (current && (await revokeSignedOut(this.deps.prisma, [current])).length)
       this.disconnect(device.id, "session-ended");
+    else if (current) await this.signalDeviceChange(device.userId);
     return connectionId;
+  }
+
+  private signalDeviceChange(userId: string) {
+    return this.deps.publishSpaceChange?.(pairedDeviceChangesScope(userId), "pairedDevices");
   }
 
   holds(route: UserDeviceRoute): boolean {
@@ -259,11 +317,23 @@ export class UserDeviceHub {
   /** Raw HostComputerFrame values from the device for one request. */
   async *frames(
     route: UserDeviceRoute,
-    request: HostComputerRequest,
+    request: PairedDeviceRequest,
     signal: AbortSignal,
   ): AsyncIterable<unknown> {
     const entry = this.live.get(route.deviceId);
     if (!entry || !this.holds(route)) throw new UserDeviceOfflineError();
+    if (isPhoneDeviceRequest(request) !== (entry.device.emulator === true))
+      throw new UserDeviceOfflineError();
+    if (isPhoneDeviceRequest(request)) {
+      if (!(await phoneRequestAllowed(this.deps.prisma, route, request))) {
+        if (request.method !== "phoneApply" && request.method !== "phoneManualApply")
+          throw new UserDeviceOfflineError("Phone control is no longer held");
+        yield { value: { status: "not_applied", reason: "not_authorized" } };
+        yield { done: true };
+        return;
+      }
+      if (this.live.get(route.deviceId) !== entry) throw new UserDeviceOfflineError();
+    }
     signal.throwIfAborted();
     const id = randomUUID();
     const queue = new FrameQueue();
@@ -293,7 +363,7 @@ export class UserDeviceHub {
   }
 
   /** NDJSON stream of frames for a forwarded request; a failure becomes an error frame. */
-  stream(route: UserDeviceRoute, request: HostComputerRequest, signal: AbortSignal): Response {
+  stream(route: UserDeviceRoute, request: PairedDeviceRequest, signal: AbortSignal): Response {
     if (!this.holds(route)) return new Response(null, { status: 409 });
     return forwardedDesktopStream(signal, (linked) => this.frames(route, request, linked));
   }
@@ -342,7 +412,11 @@ export class UserDeviceHub {
   /** Forgets a connection and fails its requests; without a close code the socket is dead and is terminated. */
   private drop(entry: LiveDevice, message: string, close?: [code: number, reason: string]) {
     if (this.live.get(entry.device.id) === entry) this.live.delete(entry.device.id);
-    for (const queue of entry.pending.values()) queue.fail(new Error(message), true);
+    const error =
+      entry.device.emulator && message === DISCONNECTED_MESSAGE
+        ? new UserDeviceOfflineError(message)
+        : new Error(message);
+    for (const queue of entry.pending.values()) queue.fail(error, true);
     entry.pending.clear();
     try {
       if (close) entry.socket.close(...close);
@@ -351,7 +425,8 @@ export class UserDeviceHub {
       entry.socket.terminate();
     }
     const forget = async () => {
-      await forgetPairedDesktopConnection(this.deps.prisma, entry.connectionId);
+      const removed = await forgetPairedDesktopConnection(this.deps.prisma, entry.connectionId);
+      if (removed.count) await this.signalDeviceChange(entry.device.userId);
     };
     const cleanup: Promise<void> = (entry.recorded ?? Promise.resolve())
       .then(forget, forget)
@@ -464,12 +539,12 @@ export class UserDevices implements UserDeviceGateway {
         select: { id: true, userId: true, sessionId: true, kind: true },
       }),
     );
-    const computers = new Set(
-      devices.flatMap((device) => (device.kind === PAIRED_DEVICE_KIND.computer ? [device.id] : [])),
+    const connected = new Set(
+      devices.filter((device) => device.kind !== PAIRED_DEVICE_KIND.mobile).map(({ id }) => id),
     );
     // A phone holds no socket; revoking it is enough.
     for (const id of await revokeSignedOut(this.deps.prisma, devices))
-      if (computers.has(id)) await this.disconnect(id, "session-ended", { background: true });
+      if (connected.has(id)) await this.disconnect(id, "session-ended", { background: true });
   }
 
   /** The user's paired devices, newest first, each with its own live connection. */
@@ -499,6 +574,98 @@ export class UserDevices implements UserDeviceGateway {
     }));
   }
 
+  async listEmulators(userId: string): Promise<UserEmulatorSummary[]> {
+    const rows = await runAsSystem("list a user's emulator pairings", () =>
+      this.deps.prisma.userDevice.findMany({
+        where: ownedEmulator(userId),
+        orderBy: { createdAt: "desc" },
+        select: {
+          id: true,
+          name: true,
+          connections: {
+            where: { heartbeatAt: { gt: new Date(Date.now() - STALE_AFTER_MS) } },
+            select: { deviceId: true },
+          },
+          phoneBinding: visibleEmulatorBinding(userId),
+        },
+      }),
+    );
+    return rows.map(({ id, name, connections, phoneBinding }) => ({
+      deviceId: id,
+      name,
+      connected: connections.length > 0,
+      botName:
+        phoneBinding && phoneBinding.spaceId === phoneBinding.bot.spaceId
+          ? phoneBinding.bot.name
+          : null,
+    }));
+  }
+
+  projectionBinding(userId: string, deviceId: string) {
+    return readEmulatorCheckBinding(this.deps.prisma, userId, deviceId);
+  }
+
+  async *phoneLive(
+    target: PhoneControlTarget,
+    offer: string,
+    generation: number | undefined,
+    signal: AbortSignal,
+  ) {
+    const { userId, deviceId, ...binding } = target;
+    for await (const value of this.pairedRequest(
+      userId,
+      { ...binding, method: "phoneLive", offer, generation },
+      signal,
+      deviceId,
+    )) {
+      if (typeof value !== "string" || value.length > 64000)
+        throw new Error("Invalid phone video answer");
+      yield value;
+    }
+  }
+
+  async checkEmulator(
+    userId: string,
+    deviceId: string,
+    signal: AbortSignal,
+  ): Promise<EmulatorCheckStatus | null> {
+    const { prisma } = this.deps;
+    const binding = await readEmulatorCheckBinding(prisma, userId, deviceId);
+    if (binding === undefined) return null;
+    if (binding === null) return "not_bound";
+    const checking = deadlineSignal(PHONE_CHECK_TIMEOUT_MS, signal);
+    const result = await singlePhoneReply(
+      this.pairedRequest(userId, { ...binding, method: "phoneCheck" }, checking, deviceId),
+    ).then(
+      (reply) => phoneDeviceCheckStatus.safeParse(reply).data ?? "unconfirmed",
+      (error) => (error instanceof UserDeviceOfflineError ? "offline" : "unconfirmed"),
+    );
+    signal.throwIfAborted();
+    const current = await readEmulatorCheckBinding(prisma, userId, deviceId);
+    if (current === undefined) return null;
+    return current?.bindingId === binding.bindingId ? result : "binding_changed";
+  }
+
+  async emulatorCatalog(
+    userId: string,
+    deviceId: string,
+    signal: AbortSignal,
+  ): Promise<PhoneGatewayCatalog | null> {
+    const reply = await bestEffort(
+      "read the paired emulator gateway catalog",
+      singlePhoneReply(
+        this.pairedRequest(
+          userId,
+          { method: "phoneCatalog" },
+          deadlineSignal(PHONE_CATALOG_TIMEOUT_MS, signal),
+          deviceId,
+        ),
+      ),
+    );
+    signal.throwIfAborted();
+    return phoneGatewayCatalog.safeParse(reply).data ?? null;
+  }
+
   async pairedSince(userId: string, deviceId?: string): Promise<Date | null> {
     const device = await runAsSystem("find a user's paired device", () =>
       this.deps.prisma.userDevice.findFirst({
@@ -521,15 +688,152 @@ export class UserDevices implements UserDeviceGateway {
     signal: AbortSignal,
     deviceId?: string,
   ): AsyncIterable<T> {
+    yield* this.pairedRequest<T>(userId, request, signal, deviceId);
+  }
+
+  /** A run's phone. The fix's accuracy and time stay here: the gateway reads coordinates only. */
+  phoneDevice(binding: PhoneControlTarget & { control: PhoneRunControl; location?: LocationFix }) {
+    const { userId, deviceId, control, location, ...scope } = binding;
+    const { runId, ...wireControl } = control;
+    if (!deviceId) throw new Error("A phone needs an explicit paired device");
+    const coordinates = location && {
+      latitude: location.latitude,
+      longitude: location.longitude,
+    };
+    // A gateway from before locations carries on without the field.
+    return createPairedPhoneDevice(
+      { ...scope, runId, control: wireControl, ...(coordinates && { location: coordinates }) },
+      (request, signal) => this.pairedRequest(userId, request, signal, deviceId),
+    );
+  }
+
+  async phoneTakeoverPreview(
+    viewer: PhoneTakeoverScope & PhoneTakeoverPreviewInput,
+    signal: AbortSignal,
+  ) {
+    const { prisma } = this.deps;
+    const target = await readPhoneTakeoverTarget(prisma, viewer);
+    if (!target) return null;
+    const { userId, deviceId, ...scope } = target;
+    const reply = await singlePhoneReply(
+      this.pairedRequest(
+        userId,
+        { ...scope, method: "phonePreview", interactive: viewer.interactive },
+        signal,
+        deviceId,
+      ),
+    );
+    const current = await readPhoneTakeoverTarget(prisma, viewer);
+    signal.throwIfAborted();
+    if (
+      current?.deviceId !== deviceId ||
+      current.bindingId !== scope.bindingId ||
+      current.generation !== scope.generation
+    )
+      return null;
+    const frame = phoneTakeoverScreenFrame.safeParse(reply).data;
+    if (!frame) return null;
+    return viewer.interactive
+      ? frame
+      : { image: frame.image, width: frame.width, height: frame.height };
+  }
+
+  async phoneTakeoverApply(
+    viewer: PhoneTakeoverScope & PhoneTakeoverApplyInput,
+    signal: AbortSignal,
+  ): Promise<PhoneActionResult> {
+    const target = await readPhoneTakeoverTarget(this.deps.prisma, viewer);
+    if (!target) return { status: "not_applied", reason: "not_authorized" };
+    const { userId, deviceId, ...scope } = target;
+    const reply = await singlePhoneReply(
+      this.pairedRequest(
+        userId,
+        { ...scope, method: "phoneManualApply", frameId: viewer.frameId, action: viewer.action },
+        signal,
+        deviceId,
+      ),
+    );
+    return phoneActionResult.safeParse(reply).data ?? { status: "unknown" };
+  }
+
+  /** The owner's projection panel: one frame under an explicit manual-control hold. */
+  async phoneManualPreview(
+    scope: PhoneControlTarget & { generation: number },
+    signal: AbortSignal,
+  ) {
+    const { userId, deviceId, ...binding } = scope;
+    const reply = await singlePhoneReply(
+      this.pairedRequest(
+        userId,
+        { ...binding, method: "phonePreview", interactive: true },
+        signal,
+        deviceId,
+      ),
+    );
+    signal.throwIfAborted();
+    return phoneTakeoverScreenFrame.safeParse(reply).data ?? null;
+  }
+
+  async phoneManualApply(
+    scope: PhoneControlTarget & { generation: number },
+    frameId: string,
+    action: PhoneTakeoverAction,
+    signal: AbortSignal,
+  ) {
+    const { userId, deviceId, ...binding } = scope;
+    const reply = await singlePhoneReply(
+      this.pairedRequest(
+        userId,
+        { ...binding, method: "phoneManualApply", frameId, action },
+        signal,
+        deviceId,
+      ),
+    );
+    signal.throwIfAborted();
+    return phoneActionResult.safeParse(reply).data ?? { status: "unknown" };
+  }
+
+  async setPhoneManualControl(
+    target: PhoneControlTarget & { generation: number },
+    operation: "hold" | "release",
+    signal: AbortSignal,
+  ): Promise<boolean> {
+    const { deviceId, userId, ...scope } = target;
+    let acknowledged = false;
+    const frames = this.pairedRequest(
+      userId,
+      { ...scope, method: "phoneControl", operation },
+      signal,
+      deviceId,
+    );
+    for await (const frame of frames) {
+      if (acknowledged || frame !== operation) return false;
+      acknowledged = true;
+    }
+    return acknowledged;
+  }
+
+  private async *pairedRequest<T>(
+    userId: string,
+    request: PairedDeviceRequest,
+    signal: AbortSignal,
+    deviceId?: string,
+  ): AsyncIterable<T> {
     const body = JSON.stringify(request);
     if (Buffer.byteLength(body) > HOST_COMPUTER_MAX_BYTES)
       throw new Error("Request to your computer is too large");
-    const route = await this.route(userId, deviceId);
-    if (!route) throw new UserDeviceOfflineError();
+    const phone = isPhoneDeviceRequest(request);
+    const route = await this.route(
+      userId,
+      deviceId,
+      phone ? PAIRED_DEVICE_KIND.emulator : PAIRED_DEVICE_KIND.computer,
+    );
+    if (!route)
+      throw new UserDeviceOfflineError(phone ? "The paired phone gateway is offline" : undefined);
     const deadline =
-      request.method === "browserEgress"
+      request.method === "browserEgress" || request.method === "phoneLive"
         ? signal
-        : AbortSignal.any([signal, AbortSignal.timeout(hostComputerDeadlineMs(request))]);
+        : deadlineSignal(phone ? 45_000 : hostComputerDeadlineMs(request), signal);
     const target = { deviceId: route.deviceId, userId, connectionId: route.connectionId };
     const frames = this.deps.hub?.holds(target)
       ? this.deps.hub.frames(target, request, deadline)
@@ -555,12 +859,16 @@ export class UserDevices implements UserDeviceGateway {
     if (!options?.background) await forwarding;
   }
 
-  private async route(userId: string, deviceId?: string) {
+  private async route(
+    userId: string,
+    deviceId?: string,
+    kind: SocketDeviceKind = PAIRED_DEVICE_KIND.computer,
+  ) {
     const connection = await runAsSystem("find a user's connected device", () =>
       this.deps.prisma.userDeviceConnection.findFirst({
         where: {
           heartbeatAt: { gt: new Date(Date.now() - STALE_AFTER_MS) },
-          device: { userId, revokedAt: null, kind: PAIRED_DEVICE_KIND.computer },
+          device: { userId, revokedAt: null, kind },
           ...(deviceId !== undefined ? { deviceId } : {}),
         },
         // Pairing order, not connection time, so a reconnect never moves bots to another computer.

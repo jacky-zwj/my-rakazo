@@ -58,6 +58,8 @@ import {
   CATALOG_APPROVAL_TOOL,
   isSubagentToolExecution,
 } from "../lifecycle/run-effects.js";
+import { PHONE_NAVIGATION_TOOL } from "../phone/phone-navigation.tool-definition.js";
+import { phoneNavigationEffectRequest } from "../phone/phone-navigation-record.js";
 import { fleetPrepareDeps } from "../turn/run-model.js";
 import { refusal } from "../turn/tool-refusal.js";
 import { prepareOwnBotUpdate } from "./own-bot-update-request.js";
@@ -289,7 +291,8 @@ export async function resolveToolRequest(
       liveRoute,
       CATALOG_APPROVAL_TOOL,
     );
-    if (resourceError) return { error: resourceError };
+    // Phone approvals check their persisted binding in the handler after consuming the replay.
+    if (resourceError && name !== PHONE_NAVIGATION_TOOL) return { error: resourceError };
     approvedEffectKey = approvedReplays.nextIdempotencyKey();
     const approvedRequest = approvedReplays.take(nextApprovedTool)!;
     const approvedCatalog = catalogApprovalDetails(approvedRequest, CATALOG_APPROVAL_TOOL);
@@ -492,6 +495,11 @@ export async function prepareToolRequest(
     if ("error" in prepared) return prepared;
     args = prepared;
     request.effectRequest = args;
+  }
+  if (name === PHONE_NAVIGATION_TOOL && ctx.tools.phoneNavigation) {
+    const refused = await ownerDeviceRefusal(ctx, "phone");
+    if (refused) return refusal("phone_navigation_unavailable", refused);
+    request.effectRequest = phoneNavigationEffectRequest(ctx.tools.phoneNavigation.id, args);
   }
   // The card shows and the effect stores the events in their short form, so padding can't hide one.
   if ((name === "schedule_create" || name === "schedule_update") && "on" in args) {

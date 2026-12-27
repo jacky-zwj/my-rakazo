@@ -1,6 +1,6 @@
 import type { AgentRunRequest } from "@rakazo/adapter-kit";
 import type { MessageBlock } from "@rakazo/contracts";
-import { disabledBuiltinToolSet } from "@rakazo/contracts";
+import { disabledBuiltinToolSet, PHONE_TAKEOVER_EFFECT } from "@rakazo/contracts";
 import {
   chatAppConnectNote,
   containsMeetingTranscript,
@@ -19,7 +19,7 @@ import {
   PrivateChatComputerOffError,
   parseComputerMode,
 } from "@rakazo/db";
-import { bestEffort, getLogger } from "@rakazo/logging";
+import { getLogger } from "@rakazo/logging";
 import { createApprovedEffectReplayQueue } from "../../approvals/approval-effect.js";
 import { replayOutsideText, taskPromptIsOutside } from "../../approvals/review-target-sources.js";
 import { loadGroupContext } from "../../bots/group-handoff.js";
@@ -70,13 +70,13 @@ import {
   recentThreadFilesInstruction,
 } from "../../storage/thread-artifacts.prompt.js";
 import { helperToolAllowed } from "../../tasks/background-helpers.js";
-import { runningHelpers } from "../../tasks/running-helpers.js";
 import { TASK_CATALOG_GUIDANCE } from "../../tasks/task-catalog.prompt.js";
 import { agentConnectionTools } from "../../tools/builtin.tool-definition.js";
 import type { RunExecutorServices, RunHold } from "../lifecycle/run-attempt.js";
 import { bindRunShutdown } from "../lifecycle/run-attempt.js";
 import { APPROVED_EFFECT_REPLAY_ORDER } from "../lifecycle/run-effects.js";
 import { createRunWorkspaceCheckpoint, failRunBeforeTurn } from "../lifecycle/run-lifecycle.js";
+import { loadPhoneRunBinding } from "../phone/phone-run-binding.js";
 import {
   BUILTIN_AGENT_TOOL_NAMES,
   devSandboxAvailability,
@@ -92,6 +92,7 @@ import { RECENT_TURN_IMAGE_TURNS } from "../turn/run-turn-images.js";
 import { refreshTakeoverContinuePlan } from "../turn/takeover-resume.js";
 import { newestHistoryResults } from "../turn/tool-step-calls.js";
 import type { ThreadHistory, TurnContext } from "./run-assembly-history.js";
+import type { PreloadedRunMetadata } from "./run-assembly-metadata.js";
 import type { ConnectedRun, RunRecords, SavedTurn } from "./run-assembly-records.js";
 import { isFreshChat } from "./run-assembly-records.js";
 import { runBrowserRouting } from "./run-browser-routing.js";
@@ -491,63 +492,6 @@ export async function prepareRunComputer(
 
 export type PreparedRunComputer = Awaited<ReturnType<typeof prepareRunComputer>>;
 
-type PreloadedRunMetadata = {
-  hasMessagingIdentity: boolean;
-  emailName: { name: string } | null;
-  teammates: Array<{ id: string; name: string; description: string }>;
-  otherGroups: Array<{ id: string }>;
-  runningSubagents: Awaited<ReturnType<typeof runningHelpers>> | undefined;
-};
-
-export async function preloadRunMetadata(
-  hold: RunHold,
-  records: RunRecords,
-): Promise<PreloadedRunMetadata> {
-  const { deps, run } = hold;
-  const { bot, conversationThread, privateMemberUserId, thread } = records;
-  const [hasMessagingIdentity, emailName, teammates, otherGroups, runningSubagents] =
-    await Promise.all([
-      deps.messaging?.hasIdentity(bot, privateMemberUserId) ?? false,
-      deps.inboundEmailDomain
-        ? deps.prisma.botEmailAddress.findUnique({
-            where: { botId: bot.id },
-            select: { name: true },
-          })
-        : null,
-      conversationThread.groupId
-        ? []
-        : deps.prisma.bot.findMany({
-            where: {
-              spaceId: run.spaceId,
-              archivedAt: null,
-              id: { not: bot.id },
-              thread: { isNot: null },
-            },
-            select: { id: true, name: true, description: true },
-            orderBy: { createdAt: "asc" },
-            take: BOT_DIRECTORY_LIMIT,
-          }),
-      deps.prisma.chatGroup.findMany({
-        where: {
-          spaceId: run.spaceId,
-          archivedAt: null,
-          thread: { isNot: null },
-          members: { some: { botId: bot.id } },
-          ...(conversationThread.groupId ? { id: { not: conversationThread.groupId } } : {}),
-        },
-        select: { id: true },
-        take: 1,
-      }),
-      helperToolAllowed("stop_subagent", run.trigger) && !records.nonOwnerChatRun
-        ? bestEffort(
-            "load running subagents",
-            runningHelpers(deps.prisma, { threadId: thread.id, botId: run.botId }),
-          )
-        : Promise.resolve(undefined),
-    ]);
-  return { hasMessagingIdentity, emailName, teammates, otherGroups, runningSubagents };
-}
-
 export async function resolveRunCapabilities(
   services: RunExecutorServices,
   hold: RunHold,
@@ -643,6 +587,34 @@ export async function resolveRunCapabilities(
     fixedPersonalConnection: resolved.fixedPersonalConnection,
     ...resolvedModelRunFields(resolved, thinkingLevel),
   };
+  const { sourceMessage } = parts.records;
+  // Calls carry no schema flag: the sending client encodes them in the clientNonce.
+  const sourceClientNonce = isAppConnectionFollowUp(run)
+    ? null
+    : (sourceMessage?.clientNonce ?? null);
+  // A follow-up can be queued by a bot (group handoffs); only the user's own counts.
+  const ownerStartedRun = isOwnerStartedRun(
+    conversationRun.trigger,
+    (origin?.sourceMessage ?? sourceMessage)?.role === "user",
+    nonOwnerChatRun,
+  );
+  const callClientNonceForRun = sourceClientNonce;
+  const voiceCall = isCallClientNonce(sourceClientNonce);
+  // An SMS or RCS sender may be forged, so its run asks as if the owner were away.
+  const directOwnerChatRun =
+    !parts.records.unverifiedSenderRun &&
+    isDirectOwnerChatRun(
+      conversationRun.trigger,
+      (origin?.sourceMessage ?? sourceMessage)?.role === "user",
+      nonOwnerChatRun,
+    );
+  const disabledBuiltinTools = disabledBuiltinToolSet(bot.disabledBuiltinTools);
+  const phoneNavigation = await loadPhoneRunBinding(
+    hold,
+    parts.records,
+    { ownerStartedRun, voiceCall, disabledBuiltinTools },
+    resolveCheckpointModel,
+  );
   // Saved identities win on resume, including when the setting was cleared meanwhile.
   const computerModel =
     pinnedTurnModels?.computer ??
@@ -653,6 +625,7 @@ export async function resolveRunCapabilities(
           {
             prisma: deps.prisma,
             resolve: resolveCheckpointModel,
+            phoneModel: phoneNavigation,
             connectionFor: async (provider, modelId) =>
               (
                 await findConnectedModelCredential(
@@ -667,27 +640,6 @@ export async function resolveRunCapabilities(
           { userId: run.userId, spaceId: run.spaceId },
           mainRunModel,
         ));
-  const { sourceMessage } = parts.records;
-  // Calls carry no schema flag: the sending client encodes them in the clientNonce.
-  const sourceClientNonce = isAppConnectionFollowUp(run)
-    ? null
-    : (sourceMessage?.clientNonce ?? null);
-  // A follow-up can be queued by a bot (group handoffs); only the user's own counts.
-  const ownerStartedRun = isOwnerStartedRun(
-    conversationRun.trigger,
-    (origin?.sourceMessage ?? sourceMessage)?.role === "user",
-    nonOwnerChatRun,
-  );
-  // An SMS or RCS sender may be forged, so its run asks as if the owner were away.
-  const directOwnerChatRun =
-    !parts.records.unverifiedSenderRun &&
-    isDirectOwnerChatRun(
-      conversationRun.trigger,
-      (origin?.sourceMessage ?? sourceMessage)?.role === "user",
-      nonOwnerChatRun,
-    );
-  const callClientNonceForRun = sourceClientNonce;
-  const voiceCall = isCallClientNonce(sourceClientNonce);
   const acceptsImages =
     deps.runtime.describe().capabilities.scripted ||
     modelSeesImages ||
@@ -699,7 +651,6 @@ export async function resolveRunCapabilities(
     browser.describe().capabilities.page &&
     ((await deps.sandbox.offersPageBrowser?.(parts.computer.storedComputer.homeKey)) ?? true) &&
     !heldForTakeover;
-  const disabledBuiltinTools = disabledBuiltinToolSet(bot.disabledBuiltinTools);
   const replyMode = runReplyMode(run.trigger, bot.replyMode, disabledBuiltinTools);
   const botEmail = emailName ? `${emailName.name}@${deps.inboundEmailDomain}` : null;
   // The inbox is the owner's mail: read only in their own runs, never in a group or channel, and
@@ -717,6 +668,7 @@ export async function resolveRunCapabilities(
     messagingContext,
     mainRunModel,
     computerModel,
+    phoneNavigation,
     sourceMessage,
     ownerStartedRun,
     directOwnerChatRun,
@@ -894,6 +846,7 @@ export async function selectRunTools(
       userComputer: userComputerShell,
       userComputerScreen,
       phoneAppUsage,
+      phoneNavigationApps: parts.capabilities.phoneNavigation?.apps,
       emailInbox,
       emailClaimable: Boolean(deps.inboundEmailDomain) && !emailName && run.userId === bot.userId,
       emailSend: Boolean(deps.email),
@@ -972,11 +925,13 @@ export async function selectRunTools(
     : undefined;
   const approvedEffects = isFreshChat(hold)
     ? []
-    : await deps.prisma.externalEffect.findMany({
-        where: { runId, status: "approved" },
-        orderBy: APPROVED_EFFECT_REPLAY_ORDER,
-        select: { kind: true, request: true, idempotencyKey: true },
-      });
+    : (
+        await deps.prisma.externalEffect.findMany({
+          where: { runId, status: "approved" },
+          orderBy: APPROVED_EFFECT_REPLAY_ORDER,
+          select: { kind: true, request: true, idempotencyKey: true },
+        })
+      ).filter((effect) => effect.kind !== PHONE_TAKEOVER_EFFECT);
   const approvedEffectReplays = createApprovedEffectReplayQueue(approvedEffects);
   return {
     teammates,

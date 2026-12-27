@@ -1,16 +1,18 @@
 import type { BrowserEgressConsentProof } from "@rakazo/contracts";
-import { BROWSER_EGRESS_DESKTOP_PATH, USER_DEVICE_CONNECT_PATH } from "@rakazo/contracts";
+import {
+  BROWSER_EGRESS_DESKTOP_PATH,
+  USER_DEVICE_CONNECT_PATH,
+  USER_EMULATOR_CONNECT_PATH,
+} from "@rakazo/contracts";
 import { secureHttpOrigin } from "@rakazo/contracts/network-host";
-import { bestEffort } from "@rakazo/logging";
+import { ClientError } from "@rakazo/core";
+import { bestEffort, getLogger } from "@rakazo/logging";
 import WebSocket, { createWebSocketStream } from "ws";
 import {
   BrowserEgressRefusedError,
   connectBrowserEgressDestination,
 } from "../../computers/host/browser-egress-destination.js";
-import type {
-  HostComputerFrame,
-  HostComputerRequest,
-} from "../../computers/host/host-computer-protocol.js";
+import type { HostComputerFrame } from "../../computers/host/host-computer-protocol.js";
 import {
   HOST_COMPUTER_MAX_BYTES,
   hostComputerRequestPool,
@@ -19,16 +21,19 @@ import {
 import type { HostComputerCall } from "../../computers/host/host-computer-runner.js";
 import { createHostComputerRunner } from "../../computers/host/host-computer-runner.js";
 import type {
+  PairedDeviceRequest,
   UserDeviceClientMessage,
   UserDeviceRevokeReason,
 } from "../../computers/host/user-device-protocol.js";
 import {
+  isPhoneDeviceRequest,
   USER_DEVICE_REVOKED_HEADER,
   userDeviceRevokeReason,
   userDeviceServerMessage,
 } from "../../computers/host/user-device-protocol.js";
 import type { HostScreen } from "../../computers/screens/host-screen.js";
 import { bridgeBrowserEgressStreams, openBrowserEgressSocket } from "./browser-egress-relay.js";
+import type { PhoneDeviceRequest } from "./phone-device-protocol.js";
 
 /** One frame or request plus its small envelope, in either direction. */
 export const USER_DEVICE_MAX_MESSAGE_BYTES = HOST_COMPUTER_MAX_BYTES + 4096;
@@ -37,16 +42,20 @@ const BUSY_MESSAGE = "Local computer is busy. Try again shortly.";
 const NOT_ALLOWED_MESSAGE =
   'Not allowed on this computer. In the desktop app, open Settings → Computers and turn on "Let bots use this computer".';
 
-export interface UserDeviceClientOptions {
+interface PairedConnectionOptions {
   serverUrl: string;
   /** Configured access-proxy authentication for this destination, refreshed on reconnect. */
   serverHeaders?: (url: string) => Record<string, string>;
   token: string;
+  /** The server revoked the device or rejected its token. The client has already stopped. */
+  onRevoked: (reason?: UserDeviceRevokeReason) => void;
+  retryMs?: { min: number; max: number };
+}
+
+export interface UserDeviceClientOptions extends PairedConnectionOptions {
   root: string;
   /** Drives this computer's apps. Dedicated to this client and closed with it. */
   screen?: HostScreen;
-  /** The server revoked the device or rejected its token. The client has already stopped. */
-  onRevoked: (reason?: UserDeviceRevokeReason) => void;
   /** Whether this computer lets the server's bots run anything. Asked before every request. */
   authorize: (lifecycle?: boolean) => Promise<boolean>;
   /** Sites separately confirmed in the native UI for this paired account. */
@@ -61,7 +70,10 @@ export interface UserDeviceClientOptions {
       }
     | undefined
   >;
-  retryMs?: { min: number; max: number };
+}
+
+interface PairedPhoneOptions extends PairedConnectionOptions {
+  phone(request: PhoneDeviceRequest, signal: AbortSignal, connection: symbol): Promise<unknown>;
 }
 
 /**
@@ -70,65 +82,83 @@ export interface UserDeviceClientOptions {
  * `cancelAll` stops every command and refuses requests still waiting on `authorize`.
  */
 export function startUserDeviceClient(options: UserDeviceClientOptions) {
+  return connectPairedDevice(options);
+}
+
+export function startPairedPhoneClient(options: PairedPhoneOptions) {
+  return connectPairedDevice(options);
+}
+
+function connectPairedDevice(options: UserDeviceClientOptions | PairedPhoneOptions) {
   if (secureHttpOrigin(options.serverUrl) === null)
     throw new Error("Local computer access requires HTTPS or loopback");
   const retry = options.retryMs ?? { min: 1_000, max: 60_000 };
-  const url = new URL(USER_DEVICE_CONNECT_PATH, options.serverUrl);
+  const phone = "phone" in options ? options.phone : undefined;
+  const url = new URL(
+    phone ? USER_EMULATOR_CONNECT_PATH : USER_DEVICE_CONNECT_PATH,
+    options.serverUrl,
+  );
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-  const runner = createHostComputerRunner({
-    root: options.root,
-    screen: options.screen,
-    async browserEgressStatus({ botId, approvedHosts, consent }) {
-      const grant = await options.browserEgress?.(botId, approvedHosts, consent);
-      return grant && !grant.signal.aborted ? [...grant.hosts] : null;
-    },
-    async browserEgress(request, signal) {
-      const grant = await options.browserEgress?.(
-        request.botId,
-        request.approvedHosts,
-        request.consent,
-      );
-      if (!grant)
-        throw new BrowserEgressRefusedError("Browser routing needs approval on your computer");
-      const linked = AbortSignal.any([signal, grant.signal]);
-      const tcp = await connectBrowserEgressDestination(request.host, grant.hosts, linked);
-      const localClosed = new AbortController();
-      const closed = () => localClosed.abort();
-      tcp.on("error", closed);
-      tcp.once("close", closed);
-      try {
-        const connected = AbortSignal.any([linked, localClosed.signal]);
-        const join = new URL(BROWSER_EGRESS_DESKTOP_PATH, url);
-        const relay = await openBrowserEgressSocket(join, request.ticket, connected);
-        tcp.off("error", closed);
-        tcp.off("close", closed);
-        await bridgeBrowserEgressStreams(tcp, createWebSocketStream(relay), linked);
-      } finally {
-        tcp.destroy();
-      }
-    },
-  });
-  runner.setEnabled(true);
+  const desktop = "root" in options ? options : undefined;
+  const runner =
+    desktop &&
+    createHostComputerRunner({
+      root: desktop.root,
+      screen: desktop.screen,
+      async browserEgressStatus({ botId, approvedHosts, consent }) {
+        const grant = await desktop.browserEgress?.(botId, approvedHosts, consent);
+        return grant && !grant.signal.aborted ? [...grant.hosts] : null;
+      },
+      async browserEgress(request, signal) {
+        const grant = await desktop.browserEgress?.(
+          request.botId,
+          request.approvedHosts,
+          request.consent,
+        );
+        if (!grant)
+          throw new BrowserEgressRefusedError("Browser routing needs approval on your computer");
+        const linked = AbortSignal.any([signal, grant.signal]);
+        const tcp = await connectBrowserEgressDestination(request.host, grant.hosts, linked);
+        const localClosed = new AbortController();
+        const closed = () => localClosed.abort();
+        tcp.on("error", closed);
+        tcp.once("close", closed);
+        try {
+          const connected = AbortSignal.any([linked, localClosed.signal]);
+          const join = new URL(BROWSER_EGRESS_DESKTOP_PATH, url);
+          const relay = await openBrowserEgressSocket(join, request.ticket, connected);
+          tcp.off("error", closed);
+          tcp.off("close", closed);
+          await bridgeBrowserEgressStreams(tcp, createWebSocketStream(relay), linked);
+        } finally {
+          tcp.destroy();
+        }
+      },
+    });
+  runner?.setEnabled(true);
   let stopped = false;
   let attempt = 0;
   let socket: WebSocket | undefined;
   let reconnectTimer: NodeJS.Timeout | undefined;
   let refuseWaiting: (() => void) | undefined;
+  let abortPhone: (() => void) | undefined;
 
   function stop() {
     if (stopped) return;
     stopped = true;
     clearTimeout(reconnectTimer);
-    runner.close();
+    runner?.close();
+    abortPhone?.();
     socket?.terminate();
-    if (options.screen) void bestEffort("close the device screen driver", options.screen.close());
+    if (desktop?.screen) void bestEffort("close the device screen driver", desktop.screen.close());
   }
 
   function cancelAll() {
     if (stopped) return;
     refuseWaiting?.();
-    runner.setEnabled(false);
-    runner.setEnabled(true);
+    runner?.setEnabled(false);
+    runner?.setEnabled(true);
+    abortPhone?.();
   }
 
   function revoked(reason?: UserDeviceRevokeReason) {
@@ -156,10 +186,16 @@ export function startUserDeviceClient(options: UserDeviceClientOptions) {
       perMessageDeflate: false,
     });
     socket = ws;
+    const connection = Symbol();
     const calls = new Map<
       string,
-      { call: HostComputerCall; cancelled: boolean; settled: boolean }
+      { call: Pick<HostComputerCall, "abort">; cancelled: boolean; settled: boolean }
     >();
+    abortPhone =
+      phone &&
+      (() => {
+        for (const { call } of calls.values()) call.abort();
+      });
     const authorizing = new Set<string>();
     let alive = true;
     let openedAt = 0;
@@ -205,6 +241,7 @@ export function startUserDeviceClient(options: UserDeviceClientOptions) {
       if (socket === ws) {
         socket = undefined;
         refuseWaiting = undefined;
+        abortPhone = undefined;
       }
       if (openedAt && Date.now() - openedAt >= PING_INTERVAL_MS) attempt = 0;
       scheduleReconnect();
@@ -215,7 +252,13 @@ export function startUserDeviceClient(options: UserDeviceClientOptions) {
       let message: ReturnType<typeof userDeviceServerMessage.parse>;
       try {
         const parsed = userDeviceServerMessage.safeParse(JSON.parse(data.toString()));
-        if (!parsed.success) return;
+        if (!parsed.success) {
+          // The server waits for a reply to what this gateway could not read, and can only time out.
+          getLogger().warn("paired device gateway could not read a server message", {
+            fields: parsed.error.issues.map((issue) => issue.path.join(".")),
+          });
+          return;
+        }
         message = parsed.data;
       } catch {
         return;
@@ -255,13 +298,67 @@ export function startUserDeviceClient(options: UserDeviceClientOptions) {
       });
     }
 
-    async function handle(id: string, request: HostComputerRequest) {
+    async function handle(id: string, request: PairedDeviceRequest) {
+      if (isPhoneDeviceRequest(request)) {
+        if (!phone) {
+          await bestEffort(
+            "send a phone request refusal",
+            send(id, { error: "Phone operations are unavailable on this device" }),
+          );
+          return;
+        }
+        const call = new AbortController();
+        const entry = { call, cancelled: false, settled: false };
+        calls.set(id, entry);
+        try {
+          const value = await phone(request, call.signal, connection);
+          call.signal.throwIfAborted();
+          if (
+            request.method === "phoneLive" &&
+            value &&
+            typeof value === "object" &&
+            Symbol.asyncIterator in value
+          ) {
+            for await (const part of value as AsyncIterable<unknown>) {
+              call.signal.throwIfAborted();
+              await send(id, { value: part });
+            }
+          } else {
+            await send(id, { value });
+          }
+          call.signal.throwIfAborted();
+          await send(id, { done: true });
+        } catch (error) {
+          if (!entry.cancelled)
+            getLogger().warn("phone gateway request failed", { method: request.method, error });
+          if (!entry.cancelled && !entry.settled)
+            await bestEffort(
+              "send a phone gateway failure",
+              send(id, {
+                error:
+                  error instanceof ClientError
+                    ? error.message
+                    : "Phone gateway could not complete the request",
+              }),
+            );
+        } finally {
+          if (calls.get(id) === entry) calls.delete(id);
+        }
+        return;
+      }
+      if (!desktop || !runner) {
+        await bestEffort(
+          "send a desktop request refusal",
+          send(id, { error: "Desktop operations are unavailable on this device" }),
+        );
+        return;
+      }
       authorizing.add(id);
       const pool = hostComputerRequestPool(request);
       const allowed =
         pool === "command"
-          ? await options.authorize(isHostComputerLifecycle(request)).catch(() => false)
-          : options.browserEgress !== undefined;
+          ? await desktop.authorize(isHostComputerLifecycle(request)).catch(() => false)
+          : desktop.browserEgress !== undefined;
       if (!authorizing.delete(id) || socket !== ws) return;
       if (!allowed) {
         await send(id, { error: NOT_ALLOWED_MESSAGE }).catch(() => undefined);

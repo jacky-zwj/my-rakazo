@@ -159,17 +159,20 @@ describePostgres("user devices (PostgreSQL)", () => {
     await prisma.userDevice.deleteMany({ where: { id: { in: [laptop.id, desk.id] } } });
   });
 
-  it("keeps mobile rows out of the legacy computer gateway", async () => {
+  it.each([
+    { kind: "mobile", platform: "android" },
+    { kind: "emulator", platform: "emulator" },
+  ])("keeps $kind rows out of the legacy computer gateway", async ({ kind, platform }) => {
     const hub = new UserDeviceHub({ prisma: raw, address: "http://127.0.0.1:1" });
     hubs.push(hub);
     const gateway = new UserDevices({ prisma: raw, forwardSecret: "k", hub });
     const token = createUserDeviceToken();
-    const mobile = await prisma.userDevice.create({
+    const nonDesktop = await prisma.userDevice.create({
       data: {
         userId,
-        name: "Phone",
-        platform: "android",
-        kind: "mobile",
+        name: "Paired device",
+        platform,
+        kind,
         tokenHash: hashUserDeviceToken(token),
         createdAt: new Date(0),
       },
@@ -180,8 +183,8 @@ describePostgres("user devices (PostgreSQL)", () => {
     const pairedAt = new Date(1000);
     const session = await prisma.session.create({
       data: {
-        id: `legacy-session-${suffix}`,
-        token: `legacy-session-token-${suffix}`,
+        id: `legacy-session-${kind}-${suffix}`,
+        token: `legacy-session-token-${kind}-${suffix}`,
         userId,
         expiresAt: new Date(Date.now() + 60_000),
       },
@@ -202,10 +205,10 @@ describePostgres("user devices (PostgreSQL)", () => {
       expect(authenticated).toMatchObject({ id: computerId, userId, platform: "win32" });
       await hub.attach(authenticated!, new Socket());
       await prisma.userDeviceConnection.create({
-        data: { deviceId: mobile.id, connectionId: `mobile-${suffix}`, address: hub.address },
+        data: { deviceId: nonDesktop.id, connectionId: `${kind}-${suffix}`, address: hub.address },
       });
       await expect(hub.authenticate(`Bearer ${token}`)).resolves.toBeNull();
-      await expect(gateway.connected(userId, mobile.id)).resolves.toBeNull();
+      await expect(gateway.connected(userId, nonDesktop.id)).resolves.toBeNull();
       await expect(gateway.connected(userId)).resolves.toMatchObject({ deviceId: computerId });
       await expect(gateway.pairedSince(userId)).resolves.toEqual(pairedAt);
       await expect(gateway.list(userId)).resolves.toMatchObject([
@@ -213,7 +216,7 @@ describePostgres("user devices (PostgreSQL)", () => {
       ]);
       await expect(gateway.connected("other-user", computerId)).resolves.toBeNull();
     } finally {
-      await prisma.userDevice.deleteMany({ where: { id: { in: [mobile.id, computerId] } } });
+      await prisma.userDevice.deleteMany({ where: { id: { in: [nonDesktop.id, computerId] } } });
     }
   });
 

@@ -248,6 +248,7 @@ export { GooglePlayEmulator } from "./providers/billing/google-play/google-play-
 export * from "./providers/billing/stripe/stripe-billing.js";
 export * from "./providers/cloud-agent/cursor/cursor-cloud-agent.js";
 export { T3CodeConnections } from "./providers/cloud-agent/t3code/t3code-connections.js";
+export { androidForegroundApp, validateTarget } from "./providers/computer/android-emulator/adb.js";
 export {
   MAX_CREATEOS_ERROR_RESPONSE_BYTES,
   MAX_CREATEOS_SUCCESS_RESPONSE_BYTES,
@@ -281,6 +282,7 @@ export { SerenityMemoryProvider } from "./providers/memory/serenity/serenity-mem
 export { SupermemoryMemoryProvider } from "./providers/memory/supermemory/supermemory-memory-provider.js";
 export * from "./providers/messaging/sendblue/sendblue-emulator.js";
 export * from "./providers/messaging/slack/slack-install-provider.js";
+export { phoneBindingModel } from "./providers/model/autoglm/phone-binding-model.js";
 export * from "./providers/partner-program/dub/dub-partner-program.js";
 export * from "./providers/secret-store/infisical/infisical-secret-store.js";
 export {

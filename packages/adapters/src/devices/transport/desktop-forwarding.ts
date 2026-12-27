@@ -5,13 +5,15 @@ import { networkInterfaces } from "node:os";
 import { isTimeoutError } from "@rakazo/core";
 import { getLogger } from "@rakazo/logging";
 import { z } from "zod";
-import type { HostComputerRequest } from "../../computers/host/host-computer-protocol.js";
+import { HOST_COMPUTER_MAX_BYTES } from "../../computers/host/host-computer-protocol.js";
+import type {
+  PairedDeviceRequest,
+  UserDeviceRevokeReason,
+} from "../../computers/host/user-device-protocol.js";
 import {
-  HOST_COMPUTER_MAX_BYTES,
-  hostComputerRequest,
-} from "../../computers/host/host-computer-protocol.js";
-import type { UserDeviceRevokeReason } from "../../computers/host/user-device-protocol.js";
-import { userDeviceRevokeReason } from "../../computers/host/user-device-protocol.js";
+  pairedDeviceRequest,
+  userDeviceRevokeReason,
+} from "../../computers/host/user-device-protocol.js";
 
 /** Internal API endpoints other processes forward to. Not under /api, so the public proxy never routes them. */
 export const USER_DEVICE_FORWARD_PATH = "/internal/user-devices/request";
@@ -111,7 +113,7 @@ export const userDeviceForwardBody = z.object({
   deviceId: z.string().min(1).max(64),
   userId: z.string().min(1).max(128),
   connectionId: z.string().min(1).max(64),
-  request: hostComputerRequest,
+  request: pairedDeviceRequest,
 });
 
 function forwardNetworkReason(error: unknown): string {
@@ -151,7 +153,7 @@ export class DesktopDeviceForwarder {
   async *frames(
     address: string,
     route: UserDeviceRoute,
-    request: HostComputerRequest,
+    request: PairedDeviceRequest,
     signal: AbortSignal,
   ): AsyncIterable<unknown> {
     const started = performance.now();
@@ -168,6 +170,8 @@ export class DesktopDeviceForwarder {
         durationMs: Math.round(performance.now() - started),
         error,
       });
+      if (request.method === "phoneObserve")
+        throw new UserDeviceOfflineError(undefined, { cause: error });
       throw new Error(FORWARD_FAILED_MESSAGE, { cause: error });
     }
     if (!response.ok || !response.body) {
@@ -181,9 +185,21 @@ export class DesktopDeviceForwarder {
         status: response.status,
         durationMs: Math.round(performance.now() - started),
       });
+      if (request.method === "phoneObserve" && response.status >= 500)
+        throw new UserDeviceOfflineError();
       throw new Error(FORWARD_FAILED_MESSAGE);
     }
-    yield* ndjson(response.body, signal);
+    for await (const frame of ndjson(response.body, signal)) {
+      if (
+        request.method === "phoneObserve" &&
+        frame &&
+        typeof frame === "object" &&
+        "deviceOffline" in frame &&
+        frame.deviceOffline === true
+      )
+        throw new UserDeviceOfflineError();
+      yield frame;
+    }
   }
 
   async disconnect(
@@ -253,7 +269,11 @@ export function forwardedDesktopStream(
         else stream.enqueue(encoder.encode(`${JSON.stringify(next.value)}\n`));
       } catch (error) {
         const message = error instanceof Error ? error.message : DISCONNECTED_MESSAGE;
-        stream.enqueue(encoder.encode(`${JSON.stringify({ error: message })}\n`));
+        const frame = {
+          error: message,
+          ...(error instanceof UserDeviceOfflineError && { deviceOffline: true }),
+        };
+        stream.enqueue(encoder.encode(`${JSON.stringify(frame)}\n`));
         stream.close();
       }
     },

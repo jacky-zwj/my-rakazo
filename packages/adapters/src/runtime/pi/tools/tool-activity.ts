@@ -35,6 +35,7 @@ const BUILTIN_TOOL_ACTIVITY: Record<BuiltinToolName, ActivityFormatter> = {
   open_path: "Opening a file",
   launch_app: (r, d) => (r.application ? `Opening ${d(r.application)}` : "Opening an app"),
   request_takeover: "Requesting control",
+  phone_task: "Using the phone",
 
   // Conversation, approvals & secrets
   ask_user: "Asking you a question",

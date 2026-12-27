@@ -1,6 +1,6 @@
 import type { AgentRunRequest, AgentToolCompletion } from "@rakazo/adapter-kit";
 import type { ToolStepCall } from "@rakazo/contracts";
-import { storedImageMimeType } from "@rakazo/contracts";
+import { PHONE_NAVIGATION_TOOL, storedImageMimeType } from "@rakazo/contracts";
 import { isRecord, redactSecrets } from "@rakazo/core";
 import { isForeignKeyViolation } from "@rakazo/db";
 import { bestEffort, getLogger } from "@rakazo/logging";
@@ -199,7 +199,12 @@ export function keepToolStepResult(
   }
   // An error, an error result or a non-zero exit, as the step's outcome counts it.
   const failed = toolCompletionOutcome(completion) === "failed" ? ({ failed: true } as const) : {};
-  const result = keptToolResult(completion, secrets);
+  // Device-action outcomes and their gate refusals carry no outside text, and a kept result
+  // would mark every later run in this thread as outside-tainted, stranding phone navigation.
+  const result =
+    completion.name === PHONE_NAVIGATION_TOOL
+      ? RESULT_NOT_KEPT
+      : keptToolResult(completion, secrets);
   const image = screenshotOf(completion);
   if (image) reply.latestScreenshot = { executionId: completion.executionId, ...image };
   reply.toolStepCalls.set(completion.executionId, {

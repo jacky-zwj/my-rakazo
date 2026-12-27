@@ -29,6 +29,7 @@ import {
   isPlaceholderText,
 } from "../assembly/silent-reply.js";
 import type { ExecutorDeps } from "../executor/executor-deps.js";
+import { PHONE_NAVIGATION_TOOL } from "../phone/phone-navigation.tool-definition.js";
 import { PAGE_BROWSER_TOOL_NAMES } from "../tools/run-tool-selection.js";
 import {
   clampUserProgressMessage,
@@ -123,6 +124,7 @@ export function canPostUnwatchedUpdate(ctx: RunContext) {
 }
 
 const BROWSER_AND_DESKTOP_TOOLS = new Set([
+  PHONE_NAVIGATION_TOOL,
   ...IMAGE_RETURNING_COMPUTER_TOOLS,
   ...PAGE_BROWSER_TOOL_NAMES,
   ...USER_COMPUTER_SCREEN_TOOLS,

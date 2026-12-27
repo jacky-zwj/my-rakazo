@@ -36,6 +36,7 @@ export async function resolveComputerRunModel(
     resolve: Resolve;
     /** The connection that serves a choice saved without one. */
     connectionFor: (provider: string, modelId: string) => Promise<string | undefined>;
+    phoneModel?: { modelId: string; credentialId: string };
   },
   scope: { userId: string; spaceId: string },
   main: AgentRunModel,
@@ -51,6 +52,11 @@ export async function resolveComputerRunModel(
         modelRoleConnectionId(choice) ??
         (await deps.connectionFor(choice.provider, choice.modelId));
       if (!connectionId) continue;
+      if (
+        choice.modelId === deps.phoneModel?.modelId &&
+        connectionId === deps.phoneModel.credentialId
+      )
+        continue;
       if (
         choice.provider === main.provider &&
         choice.modelId === main.id &&

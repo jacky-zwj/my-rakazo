@@ -7,6 +7,7 @@ import {
   draftBatchEntry,
   isValidOutgoingDraftValues,
   OutgoingDraft,
+  PHONE_NAVIGATION_TOOL,
   TEAM_CHAT_RULES_MAX_LENGTH,
 } from "@rakazo/contracts";
 import {
@@ -28,6 +29,7 @@ import {
   BOT_EMAIL_SEND_RECIPIENTS_MAX,
   BOT_EMAIL_SUBJECT_MAX_CHARS,
 } from "../providers/mail/bot/bot-mail-limits.js";
+import { phoneNavigationArgs } from "../runs/phone/phone-navigation.tool-definition.js";
 
 export const MAX_APPROVAL_SUMMARY_LENGTH = 500;
 export const MAX_APPROVAL_DETAIL_LENGTH = 4_000;
@@ -280,8 +282,16 @@ function approvalAskBlock(
     secrets,
     scopePreview,
   );
+  const text =
+    toolName === PHONE_NAVIGATION_TOOL
+      ? typeof args.enter_text === "string"
+        ? args.enter_text
+        : typeof args.replace_text === "string"
+          ? args.replace_text
+          : undefined
+      : undefined;
   const safeDetail = detail
-    ? truncate(redactSecrets(detail, secrets), MAX_APPROVAL_DETAIL_LENGTH)
+    ? truncate(redactSecrets(detail, secrets), MAX_APPROVAL_DETAIL_LENGTH + (text?.length ?? 0))
     : undefined;
   const fullScopeShown = !scopePreview || safeDetail?.startsWith(scopePreview);
   return {
@@ -289,7 +299,9 @@ function approvalAskBlock(
     approvalEffectId: effectId,
     text: truncate(
       redactSecrets(
-        toolName === "create_space" || (SITE_SENDING_TOOLS.has(toolName) && fetchSite)
+        toolName === "create_space" ||
+          toolName === PHONE_NAVIGATION_TOOL ||
+          (SITE_SENDING_TOOLS.has(toolName) && fetchSite)
           ? `${summary}?`
           : `Allow ${summary}?`,
         secrets,
@@ -388,6 +400,12 @@ function describeApprovalAction(
   if (toolName === "create_space") {
     const name = args.name ? String(args.name) : "Untitled";
     return `Create space “${name}”`;
+  }
+  if (toolName === PHONE_NAVIGATION_TOOL) {
+    if (typeof args.enter_text === "string") return "Enter text on the phone";
+    if (typeof args.replace_text === "string")
+      return args.replace_text === "" ? "Clear the phone text field" : "Replace text on the phone";
+    return args.scroll ? "Open and scroll an app on the phone" : "Open apps on the phone";
   }
   if (toolName === "attach_file" && args.screenshot === true) {
     return "sharing a screenshot of the bot's full display in this chat";
@@ -497,7 +515,14 @@ function formatApprovalDetail(
     ]);
     lines.push(...rest.first, ...rest.last);
   } else {
-    const { first, last } = shown(args);
+    const scroll =
+      toolName === PHONE_NAVIGATION_TOOL
+        ? phoneNavigationArgs.safeParse(args).data?.scroll
+        : undefined;
+    const values = scroll
+      ? { ...args, scroll: `${scroll.direction === "down" ? "Down" : "Up"} ×${scroll.count}` }
+      : args;
+    const { first, last } = shown(values);
     lines.push(...first, ...last);
   }
   if (lines.length === 0) return undefined;

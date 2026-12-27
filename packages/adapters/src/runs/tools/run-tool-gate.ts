@@ -1,13 +1,11 @@
 import type { AgentToolExecutionObserver, ConnectorCall } from "@rakazo/adapter-kit";
 import {
   approvalEffectStatusSources,
-  approvalRuleLabel,
   batchActions,
   browserRunRequiresApproval,
   classifyShellCommand,
   connectorKindFromToolName,
   connectorToolApprovalIdentity,
-  decisiveActionApprovalRules,
   displayName,
   lastingWriteKind,
   planActionGate,
@@ -77,6 +75,11 @@ import {
 import { enqueueSteeringContinuation, renewRunLease } from "../lifecycle/run-lifecycle.js";
 import { notifyRun } from "../lifecycle/run-notifications.js";
 import { publishNarrationBeforeAsk } from "../lifecycle/run-progress.js";
+import { PHONE_NAVIGATION_TOOL } from "../phone/phone-navigation.tool-definition.js";
+import {
+  phoneNavigationBeforeApproval,
+  recoverPhoneNavigation,
+} from "../phone/run-phone-navigation.js";
 import { locationInputRefusal, refusal } from "../turn/tool-refusal.js";
 import { connectorReads, personalActionsInScope } from "./connector-reads.js";
 import { writeReachesCommandControlFile } from "./run-file-links.js";
@@ -85,7 +88,7 @@ import type { ToolRequest } from "./run-tool-request.js";
 import { prepareScheduleUpdateApproval } from "./run-tool-request.js";
 import { reviewToolCall } from "./run-tool-review.js";
 import { BUILTIN_AGENT_TOOL_NAMES, READ_ONLY_AGENT_TOOLS } from "./run-tool-selection.js";
-import { SUGGEST_APPROVAL_RULE } from "./run-tools-approval-rules.js";
+import { blockingRuleSuffix, SUGGEST_APPROVAL_RULE } from "./run-tools-approval-rules.js";
 import { emailApprovalPreview } from "./run-tools-email.js";
 import { callMediaTool } from "./run-tools-files.js";
 import { callPaidService } from "./run-tools-integrations.js";
@@ -480,6 +483,10 @@ export async function gateToolCall(
         ctx.state.effects.freshChat,
       );
 
+  if (name === PHONE_NAVIGATION_TOOL && applied?.effect.status === "intended") {
+    const rejected = await phoneNavigationBeforeApproval(ctx, applied.effect.request);
+    if (rejected) return { result: rejected };
+  }
   if (
     approvalScope?.connectionRevision !== undefined &&
     applied?.duplicate &&
@@ -700,8 +707,10 @@ export async function gateToolCall(
         return { result: await requestApproval(ctx, call, card) };
       }
     } else if (gate.action === "uncertain") {
+      const recovered = await recoverPhoneNavigation(ctx, call, needsApproval);
       return {
-        result: await settleToolUncertainty(ctx, call, applied.effect.id, gate.toolName),
+        result:
+          recovered ?? (await settleToolUncertainty(ctx, call, applied.effect.id, gate.toolName)),
         replayed: true,
       };
     } else if (gate.action === "execute") {
@@ -718,19 +727,6 @@ export async function gateToolCall(
   if (name === "open_path" || name === "launch_app" || name === "computer_act" || name === "shell")
     ctx.state.pageUrlUncertain = true;
   return { call };
-}
-
-function blockingRuleSuffix(resolved: ReturnType<typeof resolveActionApprovalForTools>): string {
-  const labels = decisiveActionApprovalRules(resolved).map((rule) => {
-    const value = rule.matchValue.trim().replace(/\s+/g, " ");
-    return JSON.stringify(
-      approvalRuleLabel(
-        rule.matchKind === "connection_tool" ? rule : { ...rule, matchValue: value },
-      ),
-    );
-  });
-  if (labels.length === 0) return "";
-  return ` by the saved ${labels.length === 1 ? "rule" : "rules"} ${labels.join(", ")}`;
 }
 
 function createToolCall(
@@ -765,6 +761,7 @@ function createToolCall(
         const retryGate = resolveDuplicateEffectGate(current, name);
         if (retryGate.action === "return") return retryGate.result;
         if (retryGate.action === "uncertain") {
+          if (name === PHONE_NAVIGATION_TOOL) return { status: "uncertain" };
           return settleToolUncertainty(ctx, call, applied!.effect.id, name);
         }
       }

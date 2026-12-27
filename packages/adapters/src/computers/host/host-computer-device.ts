@@ -65,6 +65,7 @@ export function withHostComputerScreen(
   }
 
   return {
+    phoneDevice: devices?.phoneDevice?.bind(devices),
     async connected(userId, deviceId) {
       if (deviceId === HOST_COMPUTER_DEVICE_ID) return hostDevice();
       const paired = await devices?.connected(userId, deviceId);

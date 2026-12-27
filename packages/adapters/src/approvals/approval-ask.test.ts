@@ -1,3 +1,4 @@
+import { PHONE_NAVIGATION_TOOL } from "@rakazo/contracts";
 import { describe, expect, it } from "vitest";
 import { composioOutgoingDraft } from "../providers/integration/composio/composio-batch.js";
 import {
@@ -601,6 +602,14 @@ describe("approval card arguments", () => {
     if (block.kind !== "ask") throw new Error("expected ask block");
     return block.detail ?? "";
   };
+
+  it("shows on its card the whole text a phone task will enter", () => {
+    const args = { apps: ["bilibili"], enter_text: `搜索${"词".repeat(5_000)}` };
+    expect(detailOf(PHONE_NAVIGATION_TOOL, args)).toContain(args.enter_text);
+    const block = buildApprovalAskBlock("effect-1", PHONE_NAVIGATION_TOOL, args, []);
+    if (block.kind !== "ask") throw new Error("expected ask block");
+    expect(block.text).toContain("Enter text on the phone");
+  });
 
   it.each([
     [

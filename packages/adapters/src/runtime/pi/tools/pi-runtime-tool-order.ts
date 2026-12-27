@@ -1,5 +1,6 @@
 import type { ConnectorTool } from "@rakazo/adapter-kit";
 import { toolRequiresApproval } from "@rakazo/core";
+import { PHONE_NAVIGATION_TOOL } from "../../../runs/phone/phone-navigation.tool-definition.js";
 import { builtinAgentTools } from "../../../tools/builtin.tool-definition.js";
 import { SCHEDULE_TOOL_NAMES } from "../../../tools/schedule-tools.js";
 
@@ -31,6 +32,7 @@ export function runsInOrder(tool: ConnectorTool): boolean {
     tool.name === "remember" ||
     tool.name === "message_group" ||
     tool.name === "request_secret" ||
+    tool.name === PHONE_NAVIGATION_TOOL ||
     PAGE_CHANGING_TOOL_NAMES.has(tool.name) ||
     toolRequiresApproval(tool.name, viaConnector, tool.readOnly)
   );
