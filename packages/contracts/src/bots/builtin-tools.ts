@@ -1,4 +1,5 @@
 import * as z from "zod";
+import { PHONE_NAVIGATION_TOOL } from "../devices/phone-navigation.js";
 
 /** Fleet management tools. Only list_fleet is read-only. */
 export const FLEET_TOOL_NAMES = [
@@ -82,6 +83,7 @@ export const BUILTIN_TOOL_NAMES = [
   "create_reminder",
   "complete_reminder",
   "phone_app_usage",
+  PHONE_NAVIGATION_TOOL,
   "read_usage",
   "search_notes",
   "search_contacts",

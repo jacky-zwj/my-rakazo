@@ -5,6 +5,7 @@ import { BotAvatarSetSchema } from "../bots/bot-avatar.js";
 import { FEEDBACK_DESCRIPTION_MAX_LENGTH, FEEDBACK_KINDS } from "../bots/builtin-tools.js";
 import { Id } from "../ids.js";
 import { LabFeatureSchema } from "../labs.js";
+import { LocationFix, UserLocationStatus } from "../personal-location/personal-location.js";
 import { botId } from "../rpc/inputs.js";
 import { SettingsScopeSchema } from "../settings-scope.js";
 import { ExportManifestSchema } from "./account-export.js";
@@ -94,6 +95,12 @@ export const accountRpc = {
       )
       .output(z.object({ ok: z.literal(true) })),
     revoke: oc.input(z.object({ key: z.string().nullable() })).output(AiConsentStatusSchema),
+  },
+  location: {
+    /** One fix from the owner's phone app. Stored until `disable`, and read only by phone tasks. */
+    report: oc.input(LocationFix).output(z.object({ ok: z.literal(true) })),
+    status: oc.output(UserLocationStatus),
+    disable: oc.output(z.object({ ok: z.literal(true) })),
   },
   health: oc.output(z.object({ ok: z.literal(true), version: z.string() })),
   me: oc.output(MeSchema),

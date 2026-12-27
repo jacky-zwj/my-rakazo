@@ -4,6 +4,7 @@ import {
   ANY_SITE_RULE_VALUE,
   canonicalBuiltinToolName,
   NATIVE_DEVICE_WRITES,
+  PHONE_NAVIGATION_TOOL,
   parseConnectionToolRuleValue,
 } from "@rakazo/contracts";
 
@@ -19,6 +20,7 @@ import { argumentGiven, writesRoutinePrompt } from "./given-arguments.js";
 
 const APPROVAL_REQUIRED_BUILTIN_TOOLS = new Set<string>([
   ...NATIVE_DEVICE_WRITES,
+  PHONE_NAVIGATION_TOOL,
   "generate_image",
   "generate_video",
   "service_call",

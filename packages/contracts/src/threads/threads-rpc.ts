@@ -2,6 +2,12 @@ import { eventIterator, oc } from "@orpc/contract";
 import * as z from "zod";
 import { IncomingBotCallSchema } from "../bots/bot.js";
 import { LOGIN_FIELD_LIMIT, LoginFieldInput } from "../bots/bot-secrets.js";
+import {
+  phoneActionResult,
+  phoneTakeoverApplyInput,
+  phoneTakeoverPreviewInput,
+  phoneTakeoverScreenFrame,
+} from "../devices/phone-navigation.js";
 import { Id } from "../ids.js";
 import {
   TOOL_QUESTION_FIELDS_MAX,
@@ -98,6 +104,10 @@ export const threadsRpc = {
       }),
     ),
     get: oc.input(chatTarget).output(ThreadSnapshotSchema),
+    phoneTakeoverPreview: oc
+      .input(phoneTakeoverPreviewInput)
+      .output(phoneTakeoverScreenFrame.nullable()),
+    phoneTakeoverApply: oc.input(phoneTakeoverApplyInput).output(phoneActionResult),
     messages: oc
       .input(
         chatTarget.safeExtend({

@@ -7,10 +7,20 @@ import {
   DeviceTokenInput,
   DeviceWorkSchema,
 } from "./device-actions.js";
+import {
+  emulatorBindingEdit,
+  emulatorBindingTarget,
+  emulatorBindingView,
+} from "./phone-navigation.js";
 
-/** Calls a paired phone makes with its own credential, under the sign-in that paired it. */
+/** The owner's devices: emulator binding management and the phone projection panel. */
 export const devicesRpc = {
   devices: {
+    emulatorBinding: oc.input(emulatorBindingTarget).output(emulatorBindingView),
+    emulatorBindingForBot: oc
+      .input(z.object({ botId: z.string().min(1).max(64) }))
+      .output(emulatorBindingView.nullable()),
+    setEmulatorBinding: oc.input(emulatorBindingEdit).output(z.object({ ok: z.literal(true) })),
     phone: oc.input(DeviceTokenInput).output(DevicePhoneSchema),
     grant: oc.input(DeviceGrantInput).output(DevicePhoneSchema),
     /** Claims the work waiting for this device and returns its commands. */

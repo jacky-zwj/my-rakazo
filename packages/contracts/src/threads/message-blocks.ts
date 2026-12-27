@@ -163,6 +163,7 @@ export const MessageBlock = z.discriminatedUnion("kind", [
     kind: z.literal("ask"),
     text: z.string(),
     approvalEffectId: Id.optional(),
+    phoneTakeover: z.literal(true).optional(),
     outgoingDraft: OutgoingDraft.optional(),
     instructionUpdate: z
       .object({
@@ -315,7 +316,13 @@ export const MessageBlock = z.discriminatedUnion("kind", [
     lines: z.number().int().nonnegative(),
     durationSeconds: z.number().int().nonnegative().optional(),
   }),
-  z.object({ kind: z.literal("meta"), text: z.string() }),
+  z.object({
+    kind: z.literal("meta"),
+    text: z.string(),
+    phoneStop: z
+      .object({ applied: z.number().int().nonnegative().optional(), uncertain: z.boolean() })
+      .optional(),
+  }),
   z.object({
     kind: z.literal("feedback_receipt"),
     reportId: Id,
