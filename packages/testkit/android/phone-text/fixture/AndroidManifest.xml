@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.rakazo.test.phonefixture">
+  <application android:label="Rakazo text fixture" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+    <activity android:name=".TextFixture" android:exported="true" />
+  </application>
+</manifest>

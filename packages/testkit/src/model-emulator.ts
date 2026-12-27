@@ -62,6 +62,7 @@ export async function startModelEmulator(options: {
   steps: ModelEmulatorStep[];
   modelId?: string;
   apiKey?: string;
+  stream?: boolean;
 }) {
   const modelId = options.modelId ?? "offline-fixture";
   const requests: ModelEmulatorRequest[] = [];
@@ -93,7 +94,7 @@ export async function startModelEmulator(options: {
       const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as ModelEmulatorRequest;
       requests.push(body);
       assert.equal(body.model, modelId, "Model routing changed");
-      assert.equal(body.stream, true, "Expected streaming model request");
+      assert.equal(body.stream, options.stream ?? true, "Unexpected model stream mode");
       assert.ok(Array.isArray(body.messages), "Expected model messages");
       const step = options.steps[stepIndex++];
       assert.ok(step, `Unexpected model request ${stepIndex}`);
@@ -102,6 +103,25 @@ export async function startModelEmulator(options: {
       if (reply.type === "error") {
         response.writeHead(reply.status, { "content-type": "application/json" });
         response.end(JSON.stringify({ error: { message: reply.message, type: "fixture_error" } }));
+        return;
+      }
+      if (!body.stream) {
+        assert.equal(reply.type, "text", "Non-streaming fixtures return text");
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(
+          JSON.stringify({
+            id: `fixture-${stepIndex}`,
+            model: modelId,
+            choices: [
+              {
+                index: 0,
+                finish_reason: "stop",
+                message: { role: "assistant", content: reply.text },
+              },
+            ],
+            usage: step.usage,
+          }),
+        );
         return;
       }
       if (reply.type === "tool" && reply.argumentChunks) {
