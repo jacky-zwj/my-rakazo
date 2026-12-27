@@ -4,8 +4,10 @@ import { Button } from "@rakazo/ui-web";
 import { X } from "lucide-react";
 import type { ComponentProps, Dispatch, ReactNode, SetStateAction } from "react";
 import { memo, Suspense } from "react";
+import { PhoneProjectionPanel } from "../../components/computers/PhoneProjectionPanel";
 import { ErrorBoundary, SectionLoadFailed } from "../../components/ErrorBoundary";
 import { forgetUnsavedDrafts } from "../../lib/composer/composer-draft";
+import { boundPhone, useBotPhoneBinding } from "../../lib/computers/bot-phone-binding";
 import { lazyComponent } from "../../lib/platform/preload-recovery";
 import type { createSpaceRpc } from "../../lib/query/rpc";
 import type { RoutineEditor as RoutineEditorComponent } from "../routines/RoutineEditor";
@@ -93,6 +95,8 @@ export const ShellSidePanel = memo(function ShellSidePanel({
 }) {
   const { t } = useLingui();
   const open = Boolean(panel && (active || activeGroup) && (panel !== "helper" || helperPanel));
+  // A bot opens its phone or a computer, never both.
+  const onPhone = Boolean(boundPhone(useBotPhoneBinding(active?.id).data));
   const botView = panel === "routines" || panel === "pages" || panel === "settings" ? panel : null;
 
   async function createGroup(input: { name: string; botIds: string[] }) {
@@ -225,7 +229,9 @@ export const ShellSidePanel = memo(function ShellSidePanel({
                   onViewChange={setPanel}
                   onClose={() => setPanel(null)}
                   onConnectProvider={onConnectModelProvider}
-                  computer={computerPanel}
+                  computer={onPhone ? undefined : computerPanel}
+                  phone={onPhone ? <PhoneProjectionPanel botId={active.id} /> : undefined}
+                  onDeviceChanged={refreshBots}
                   routines={routineList}
                   focusModel={modelFocusRequest}
                   onSave={async ({ computerMode, ...patch }) => {

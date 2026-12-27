@@ -976,7 +976,8 @@ export function useComposerActions({
       onAnswer: answerMessage,
       onReact: reactToMessage,
       meId,
-      rpc,
+      // By name, or the expanded client grows the inferred return type past TypeScript's limit.
+      rpc: rpc as ReturnType<typeof createSpaceRpc>,
       followRequest: sentCount,
       ...(pendingTranscript ? { transcript: pendingTranscript } : {}),
     },

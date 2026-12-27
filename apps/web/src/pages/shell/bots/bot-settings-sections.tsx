@@ -355,6 +355,7 @@ export function ToolsGroup({
 
 export function PermissionsGroup({
   ids,
+  usesPhone,
   allowsUserComputer,
   onAllowsUserComputerChange,
   dailyCheckIns,
@@ -373,6 +374,8 @@ export function PermissionsGroup({
   disabled,
 }: {
   ids: string;
+  /** A bot with a phone does not use its owner's computer, so the choice is not offered. */
+  usesPhone?: boolean;
   allowsUserComputer: boolean;
   onAllowsUserComputerChange: (checked: boolean) => void;
   dailyCheckIns: boolean;
@@ -394,13 +397,15 @@ export function PermissionsGroup({
   return (
     <PanelSection label={t`Permissions`}>
       <SettingsCard>
-        <SwitchRow
-          id={`${ids}-use-computer`}
-          label={<Trans>Use my computer</Trans>}
-          checked={allowsUserComputer}
-          disabled={disabled}
-          onChange={onAllowsUserComputerChange}
-        />
+        {usesPhone ? null : (
+          <SwitchRow
+            id={`${ids}-use-computer`}
+            label={<Trans>Use my computer</Trans>}
+            checked={allowsUserComputer}
+            disabled={disabled}
+            onChange={onAllowsUserComputerChange}
+          />
+        )}
         {canBePrimary ? (
           <SwitchRow
             id={`${ids}-primary`}

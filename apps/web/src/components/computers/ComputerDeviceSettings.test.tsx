@@ -43,6 +43,13 @@ vi.mock("../../lib/auth/user-devices", () => ({
   listUserDevices: vi.fn(),
   removeUserDevice: vi.fn(),
 }));
+vi.mock("./EmulatorPairingButton", () => ({
+  EmulatorPairingButton: ({ origin }: { origin: string }) => (
+    <button type="button" data-server={origin}>
+      Pair emulator
+    </button>
+  ),
+}));
 vi.mock("../../lib/query/rpc", () => {
   const rpc = { me: vi.fn() };
   return { rpc, rpcForSpace: () => rpc, createSpaceRpc: () => rpc, selectedSpaceId: () => null };
@@ -101,12 +108,33 @@ async function renderSettings() {
 const listed = (
   devices: UserDeviceList["devices"],
   phones: UserDeviceList["phones"] = [],
-): UserDeviceList => ({ devices, phones });
+  emulators: UserDeviceList["emulators"] = [],
+): UserDeviceList => ({ devices, phones, emulators });
 
 it("tells how to add a computer when there is none", async () => {
   vi.mocked(listUserDevices).mockResolvedValue(listed([]));
   await renderSettings();
   expect(host.textContent).toContain("Sign in to the desktop app");
+});
+
+it("uses the configured HTTPS address for the first emulator on a local desktop server", async () => {
+  pointDocumentAt("http://127.0.0.1:45173");
+  const httpsOrigin = "https://app.example.test";
+  window.rakazoDesktop = {
+    platform: "darwin",
+    phoneAccess: {
+      state: async () => ({
+        mode: "https",
+        localPort: 45173,
+        httpsOrigin,
+        reachableOrigin: httpsOrigin,
+        lanOrigin: null,
+      }),
+    },
+  } as RakazoDesktop;
+  vi.mocked(listUserDevices).mockResolvedValue({ ...listed([]), emulatorPairing: true });
+  await renderSettings();
+  expect(host.querySelector("[data-server]")?.getAttribute("data-server")).toBe(httpsOrigin);
 });
 
 it("waits for the device list before saying there is none", async () => {

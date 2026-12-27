@@ -26,7 +26,13 @@ import {
   settledApprovalTitle,
   toggleAskChoice,
 } from "@rakazo/core";
-import { allowEverySiteLabel, alwaysAllowActionLabel } from "@rakazo/i18n/approval-action";
+import {
+  allowEverySiteLabel,
+  alwaysAllowActionLabel,
+  phoneTakeoverActionLabel,
+  phoneTakeoverAnswerLabel,
+  phoneTakeoverTitle,
+} from "@rakazo/i18n/approval-action";
 import { routineApprovalActionLabel } from "@rakazo/i18n/routine-approval";
 import {
   Button,
@@ -55,6 +61,7 @@ import { ErrorBoundary, SectionLoadFailed } from "../ErrorBoundary";
 import { ChatCard } from "./ChatCard";
 import { ChatCardStatus } from "./ChatCardStatus";
 import { OptionRow } from "./OptionRow";
+import { PhoneTakeoverPreview } from "./PhoneTakeoverPreview";
 import { RoutineApprovalDetail } from "./RoutineApprovalDetail";
 
 const SecretAskCard = lazyComponent(() =>
@@ -168,6 +175,7 @@ function approvalActionLabel(
 
 export type AskCardProps = {
   block: AskBlock;
+  runId?: string;
   canAnswer: boolean;
   answerIsSeparate?: boolean;
   canDismiss: boolean;
@@ -202,6 +210,7 @@ export function AskCard(props: AskCardProps) {
 
 function PromptAskCard({
   block,
+  runId,
   canAnswer,
   answerIsSeparate,
   onAnswer,
@@ -291,7 +300,8 @@ function PromptAskCard({
     id,
     label: displayActions?.find((action) => action.id === id)?.label ?? "",
   }));
-  const openApprovalSettings = approvalActions ? onOpenApprovalSettings : undefined;
+  const openApprovalSettings =
+    approvalActions && !block.phoneTakeover ? onOpenApprovalSettings : undefined;
   const inlineActions = displayActions?.filter((action) => !menuAnswers.includes(action.id));
   const showMenu =
     canAnswer &&
@@ -356,15 +366,19 @@ function PromptAskCard({
     block.detailFormat === "code" ? "ltr" : majorityDirection(block.detail ?? "");
   if (isSettledApprovalBlock(block, answered)) {
     const accepted = isApprovalAccepted(block, displayedAnswer);
-    const statusLabel = block.expired
-      ? t`Expired`
-      : formatAnsweredState(
-          displayedAnswer,
-          true,
-          approvalActions?.find((action) => action.id === displayedAnswer)?.outcome,
-          askActions,
-        );
-    const title = settledApprovalTitle(block.text);
+    const statusLabel = block.phoneTakeover
+      ? phoneTakeoverAnswerLabel(displayedAnswer)
+      : block.expired
+        ? t`Expired`
+        : formatAnsweredState(
+            displayedAnswer,
+            true,
+            approvalActions?.find((action) => action.id === displayedAnswer)?.outcome,
+            askActions,
+          );
+    const title = block.phoneTakeover
+      ? t`Android emulator takeover`
+      : settledApprovalTitle(block.text);
     const icon = accepted ? (
       <Check aria-hidden className="size-3.5 shrink-0" />
     ) : (
@@ -458,6 +472,8 @@ function PromptAskCard({
             </span>
           ) : block.instructionUpdate ? (
             <Trans>Update instructions?</Trans>
+          ) : block.phoneTakeover ? (
+            phoneTakeoverTitle()
           ) : (
             <ChatMarkdown>{block.text}</ChatMarkdown>
           )}
@@ -595,6 +611,18 @@ function PromptAskCard({
             {block.detail}
           </pre>
         )
+      ) : null}
+      {block.phoneTakeover &&
+      runId &&
+      block.approvalEffectId &&
+      canAnswer &&
+      !answered &&
+      !submitting ? (
+        <PhoneTakeoverPreview
+          key={block.approvalEffectId}
+          rpc={rpc}
+          input={{ runId, approvalEffectId: block.approvalEffectId }}
+        />
       ) : null}
       {block.instructionUpdate && editing && canAnswer && !answered ? (
         <form
@@ -839,6 +867,8 @@ function PromptAskCard({
                 ) : (
                   t`Dismiss`
                 )
+              ) : block.phoneTakeover ? (
+                phoneTakeoverActionLabel(action.id)
               ) : (
                 (routineUpdate && routineApprovalActionLabel(action.id)) ||
                 approvalActionLabel(action.id, action.label, action.outcome, block.site)

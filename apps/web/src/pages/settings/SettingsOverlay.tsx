@@ -157,10 +157,12 @@ export function SettingsOverlay({
   const showComputer =
     computerSettingsEnabled ||
     showComputerSetup ||
+    devices.data?.emulatorPairing === true ||
     Boolean(cloud.data) ||
     cloud.isError ||
     (devices.data?.devices.length ?? 0) > 0 ||
     (devices.data?.phones.length ?? 0) > 0 ||
+    (devices.data?.emulators?.length ?? 0) > 0 ||
     devices.isError ||
     thisComputer !== null ||
     plainHttp;

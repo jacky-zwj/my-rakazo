@@ -7,6 +7,7 @@ import {
   BROWSER_EGRESS_BROWSER_PATH,
   BROWSER_EGRESS_DESKTOP_PATH,
   USER_DEVICE_CONNECT_PATH,
+  USER_EMULATOR_CONNECT_PATH,
 } from "@rakazo/contracts";
 import type { PreviewServer } from "vite";
 import { preview } from "vite";
@@ -90,28 +91,31 @@ function upgrade(
 }
 
 describe("apiProxy", () => {
-  it("forwards the device socket and preserves authentication, origin and address headers", async () => {
-    const { target, upgrades } = await startApi();
-    const port = await startPreview(target);
+  it.each([USER_DEVICE_CONNECT_PATH, USER_EMULATOR_CONNECT_PATH])(
+    "forwards %s and preserves authentication, origin and address headers",
+    async (path) => {
+      const { target, upgrades } = await startApi();
+      const port = await startPreview(target);
 
-    await expect(
-      upgrade(port, {
-        path: `${USER_DEVICE_CONNECT_PATH}?v=1`,
-        headers: {
-          Authorization: "Bearer fake-device-token",
-          Origin: "https://app.example.test",
-          "X-Forwarded-For": "203.0.113.9",
-        },
-      }),
-    ).resolves.toBe(101);
-    expect(upgrades).toEqual([
-      expect.objectContaining({
-        authorization: "Bearer fake-device-token",
-        origin: "https://app.example.test",
-        "x-forwarded-for": "203.0.113.9, 127.0.0.1",
-      }),
-    ]);
-  });
+      await expect(
+        upgrade(port, {
+          path: `${path}?v=1`,
+          headers: {
+            Authorization: "Bearer fake-device-token",
+            Origin: "https://app.example.test",
+            "X-Forwarded-For": "203.0.113.9",
+          },
+        }),
+      ).resolves.toBe(101);
+      expect(upgrades).toEqual([
+        expect.objectContaining({
+          authorization: "Bearer fake-device-token",
+          origin: "https://app.example.test",
+          "x-forwarded-for": "203.0.113.9, 127.0.0.1",
+        }),
+      ]);
+    },
+  );
 
   it("appends the hop it saw to an API request's forwarded address", async () => {
     const { target } = await startApi();

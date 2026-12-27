@@ -13,8 +13,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { subscribeComposerOffer } from "../../../lib/composer/composer-draft";
 
 const updateSpeech = vi.fn(async (_input: unknown) => ({}));
+vi.mock("../../../components/computers/ComputerDeviceSettings", () => ({
+  userDevicesQuery: () => ({
+    queryKey: ["userDevices"],
+    queryFn: async () => ({ devices: [], phones: [], emulators: [] }),
+  }),
+}));
 vi.mock("../../../lib/query/rpc", () => {
   const rpc = {
+    devices: { emulatorBindingForBot: vi.fn(async () => null) },
     // No earlier versions of the computer's files to restore.
     computer: {
       status: vi.fn(async () => ({ state: "stopped" })),

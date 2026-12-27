@@ -6,11 +6,13 @@ import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Trash2 } from "lucide-react";
 import { listUserDevices, removeUserDevice } from "../../lib/auth/user-devices";
 import { desktopBridge } from "../../lib/platform/desktop";
+import { useDesktopPhoneAccess } from "../../lib/platform/use-desktop-phone-access";
 import { useQueryUserId, useSave } from "../../lib/query/query";
 import { rpc } from "../../lib/query/rpc";
 import { errorText } from "../../lib/query/user-error";
 import { Notice } from "../Notice";
 import { SettingsGroup, SettingsRow, SettingsSwitchRow } from "../settings/SettingsRows";
+import { EmulatorDeviceSettings } from "./EmulatorDeviceSettings";
 
 type ThisComputer = { allowed: boolean; setAllowed: (allowed: boolean) => Promise<unknown> };
 
@@ -42,6 +44,7 @@ export function userDevicesQuery(userId: string | null) {
   return queryOptions({
     queryKey: [`user:${userId ?? ""}`, "userDevices"],
     queryFn: (): Promise<UserDeviceList> => listUserDevices(),
+    refetchOnWindowFocus: "always",
   });
 }
 
@@ -129,108 +132,132 @@ export function ComputerDeviceSettings() {
   const access = useDeviceChange();
   const { thisComputer, thisComputerPending, plainHttp, devicesQuery, change } = access;
   const devicesRead = useQuery(devicesQuery);
+  const { phoneAccess } = useDesktopPhoneAccess();
   const devices = devicesRead.data?.devices ?? [];
   const phones = devicesRead.data?.phones ?? [];
+  const emulators = devicesRead.data?.emulators ?? [];
+  const pairingOrigin = devicesRead.data?.emulatorPairing
+    ? (secureHttpOrigin(phoneAccess?.reachableOrigin ?? undefined) ??
+      secureHttpOrigin(globalThis.location?.origin))
+    : null;
   const devicesFailed = !devicesRead.data && devicesRead.isError;
 
   const pending = change.pending;
+  const showDeviceGroup =
+    !emulators.length || devices.length > 0 || phones.length > 0 || thisComputer || plainHttp;
 
   return (
-    <SettingsGroup title={<Trans>Your devices</Trans>} data-testid="computer-devices">
-      <ComputerAccessRow access={access} />
-      {devicesFailed ? (
-        <div className="px-4 py-3">
-          <Notice tone="error">
-            <Trans>Could not load</Trans>
-            <Button
-              variant="secondary"
-              size="xs"
-              className="ms-2"
-              disabled={devicesRead.isFetching}
-              onClick={() => void devicesRead.refetch()}
-            >
-              <Trans>Retry</Trans>
-            </Button>
-          </Notice>
-        </div>
-      ) : null}
-      {/* Only once the list has answered, so loading never looks like having none. */}
-      {devicesRead.isSuccess &&
-      devices.length === 0 &&
-      phones.length === 0 &&
-      !thisComputerPending &&
-      !thisComputer &&
-      !plainHttp ? (
-        <p className="px-4 py-3 text-body-sm text-muted-foreground">
-          <Trans>Sign in to the desktop app on a computer to let your bots use it.</Trans>
-        </p>
-      ) : null}
-      {devices.map((device) => (
-        <SettingsRow
-          key={device.deviceId}
-          label={
-            <p className="flex min-w-0 items-baseline gap-2">
-              <span className="truncate">{device.name}</span>
-              <span className="shrink-0 text-body-sm text-muted-foreground">
-                {device.connected ? (
-                  device.bound ? (
-                    <Trans>Bound to bots</Trans>
-                  ) : (
-                    <Trans>Connected</Trans>
-                  )
-                ) : (
-                  <Trans>Offline</Trans>
-                )}
-              </span>
+    <div className="space-y-8" data-testid="computer-devices">
+      {showDeviceGroup ? (
+        <SettingsGroup title={<Trans>Your devices</Trans>}>
+          <ComputerAccessRow access={access} />
+          {devicesFailed ? (
+            <div className="px-4 py-3">
+              <Notice tone="error">
+                <Trans>Could not load</Trans>
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  className="ms-2"
+                  disabled={devicesRead.isFetching}
+                  onClick={() => void devicesRead.refetch()}
+                >
+                  <Trans>Retry</Trans>
+                </Button>
+              </Notice>
+            </div>
+          ) : null}
+          {/* Only once the list has answered, so loading never looks like having none. */}
+          {devicesRead.isSuccess &&
+          devices.length === 0 &&
+          phones.length === 0 &&
+          !thisComputerPending &&
+          !thisComputer &&
+          !plainHttp ? (
+            <p className="px-4 py-3 text-body-sm text-muted-foreground">
+              <Trans>Sign in to the desktop app on a computer to let your bots use it.</Trans>
             </p>
-          }
-          control={
-            <Button
-              variant="destructive-ghost"
-              size="icon"
-              aria-label={t`Remove ${device.name}`}
-              disabled={pending}
-              onClick={() =>
-                change.run({
-                  action: () => removeUserDevice(device.deviceId),
-                  failure: t`Could not remove`,
-                })
+          ) : null}
+          {devices.map((device) => (
+            <SettingsRow
+              key={device.deviceId}
+              label={
+                <p className="flex min-w-0 items-baseline gap-2">
+                  <span className="truncate">{device.name}</span>
+                  <span className="shrink-0 text-body-sm text-muted-foreground">
+                    {device.connected ? (
+                      device.bound ? (
+                        <Trans>Bound to bots</Trans>
+                      ) : (
+                        <Trans>Connected</Trans>
+                      )
+                    ) : (
+                      <Trans>Offline</Trans>
+                    )}
+                  </span>
+                </p>
               }
-            >
-              <Trash2 />
-            </Button>
-          }
-        />
-      ))}
-      {phones.map((phone) => (
-        <SettingsRow
-          key={phone.deviceId}
-          label={
-            <p className="flex min-w-0 items-baseline gap-2">
-              <span className="truncate">{phone.name}</span>
-              <span className="shrink-0 text-body-sm text-muted-foreground">
-                <Trans>Phone</Trans>
-              </span>
-            </p>
-          }
-          control={
-            <Button
-              variant="destructive-ghost"
-              size="icon"
-              aria-label={t`Remove ${phone.name}`}
-              disabled={pending}
-              onClick={() =>
-                change.run({
-                  action: () => removeUserDevice(phone.deviceId),
-                  failure: t`Could not remove`,
-                })
+              control={
+                <Button
+                  variant="destructive-ghost"
+                  size="icon"
+                  aria-label={t`Remove ${device.name}`}
+                  disabled={pending}
+                  onClick={() =>
+                    change.run({
+                      action: () => removeUserDevice(device.deviceId),
+                      failure: t`Could not remove`,
+                    })
+                  }
+                >
+                  <Trash2 />
+                </Button>
               }
-            >
-              <Trash2 />
-            </Button>
-          }
-        />
-      ))}
-    </SettingsGroup>
+            />
+          ))}
+          {phones.map((phone) => (
+            <SettingsRow
+              key={phone.deviceId}
+              label={
+                <p className="flex min-w-0 items-baseline gap-2">
+                  <span className="truncate">{phone.name}</span>
+                  <span className="shrink-0 text-body-sm text-muted-foreground">
+                    <Trans>Phone</Trans>
+                  </span>
+                </p>
+              }
+              control={
+                <Button
+                  variant="destructive-ghost"
+                  size="icon"
+                  aria-label={t`Remove ${phone.name}`}
+                  disabled={pending}
+                  onClick={() =>
+                    change.run({
+                      action: () => removeUserDevice(phone.deviceId),
+                      failure: t`Could not remove`,
+                    })
+                  }
+                >
+                  <Trash2 />
+                </Button>
+              }
+            />
+          ))}
+        </SettingsGroup>
+      ) : null}
+      <EmulatorDeviceSettings
+        emulators={emulators}
+        pairingOrigin={pairingOrigin}
+        pending={pending}
+        onBindingChanged={() => devicesRead.refetch()}
+        onRemove={(deviceId) =>
+          change.run({
+            action: () => removeUserDevice(deviceId),
+            failure: t`Could not remove`,
+          })
+        }
+      />
+    </div>
   );
 }

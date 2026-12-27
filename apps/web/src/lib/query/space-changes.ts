@@ -12,6 +12,10 @@ type Procedure = {
 }[keyof RpcClient & string];
 
 const READS: Record<ReadChangeKind, readonly Procedure[]> = {
+  pairedDevices: [
+    ["devices", "emulatorBinding"],
+    ["devices", "emulatorBindingForBot"],
+  ],
   browserRouting: [
     ["bots", "browserEgress"],
     ["spaceSettings", "browser"],
@@ -162,6 +166,7 @@ export async function spaceChanged(kind: ReadChangeKind, client = queryClient): 
   const procedures = READS[kind].map((procedure) => procedure.join("."));
   const filters: QueryFilters = {
     predicate: ({ queryKey: [path, options, segment] }) => {
+      if (kind === "pairedDevices" && options === "userDevices") return true;
       if (!Array.isArray(path)) return false;
       // The credential provider reads, kept under their own key in the space's.
       if (kind === "vault" && segment === "credential-providers") return true;

@@ -12,8 +12,27 @@ import type { Root } from "react-dom/client";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const devices = vi.hoisted(() => ({
+  emulators: [] as Array<{
+    deviceId: string;
+    name: string;
+    connected: boolean;
+    botName: string | null;
+  }>,
+}));
+vi.mock("../../../components/computers/ComputerDeviceSettings", () => ({
+  userDevicesQuery: () => ({
+    queryKey: ["userDevices"],
+    queryFn: async () => ({ devices: [], phones: [], emulators: devices.emulators }),
+  }),
+}));
 vi.mock("../../../lib/query/rpc", () => {
   const rpc = {
+    devices: {
+      emulatorBindingForBot: vi.fn(async () => null),
+      emulatorBinding: vi.fn(),
+      setEmulatorBinding: vi.fn(async () => ({ ok: true as const })),
+    },
     // No earlier versions of the computer's files to restore.
     computer: {
       status: vi.fn(async () => ({ state: "stopped" })),
@@ -142,6 +161,17 @@ vi.mock("@rakazo/ui-web", async (importOriginal) => {
       </label>
     ),
     ListSearchInput: () => null,
+    Dialog: ({ children }: { children: ReactNode }) => <div role="dialog">{children}</div>,
+    DialogContent: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+    DialogTitle: ({ children }: { children: ReactNode }) => <h2>{children}</h2>,
+    FormActions: ({ children, destructive }: { children: ReactNode; destructive?: ReactNode }) => (
+      <div>
+        {destructive}
+        {children}
+      </div>
+    ),
+    Spinner: () => <span role="status" />,
+    FieldGroup: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   };
 });
 vi.mock("../../../components/pages/PagesList", () => ({ PagesList: () => null }));
@@ -318,6 +348,10 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   onSave.mockReset().mockResolvedValue(undefined);
   onExport.mockReset().mockResolvedValue(undefined);
+  devices.emulators = [];
+  vi.mocked(rpc.devices.emulatorBindingForBot).mockReset().mockResolvedValue(null);
+  vi.mocked(rpc.devices.emulatorBinding).mockReset();
+  vi.mocked(rpc.devices.setEmulatorBinding).mockReset().mockResolvedValue({ ok: true });
   vi.mocked(rpc.bots.update).mockReset();
   vi.mocked(rpc.bots.get).mockReset().mockResolvedValue(bot());
   container = document.createElement("div");
@@ -356,7 +390,7 @@ it("shows the profile and folds the settings away", async () => {
     [...card.querySelectorAll('label, button[id$="-model"]')].map(
       (node) => node.firstChild?.textContent,
     ),
-  ).toEqual(["Model", "Notifications", "Own computer", "Reply in short texts"]);
+  ).toEqual(["Model", "Notifications", "Device", "Own computer", "Reply in short texts"]);
   const permissionsCard = settings.children[1]!;
   expect(permissionsCard.textContent).toContain("Permissions");
   expect(
@@ -402,6 +436,118 @@ it("asks once before switching who sees the bot's chats", async () => {
   );
   await act(async () => confirm?.click());
   expect(onSave).toHaveBeenCalledWith({ conversationMode: "private" });
+});
+
+describe("BotSettings device", () => {
+  const phone = (deviceId: string, name: string, botName: string | null) => ({
+    deviceId,
+    name,
+    connected: true,
+    botName,
+  });
+  const binding = (deviceId: string) => ({
+    state: "ready" as const,
+    bindingId: "7a4f0f46-6a3e-4c39-9d4c-2cbb2b2b6b8a",
+    botId: "bot-1",
+    bots: [],
+    model: { key: "autoglm-phone", label: "AutoGLM Phone" },
+    deviceId,
+  });
+  function deviceField() {
+    return container.querySelector<HTMLElement>('[role="combobox"][id$="-device"]')!;
+  }
+  async function choose(label: string) {
+    const option = (await openOptions(deviceField())).find((entry) => entry.textContent === label);
+    await act(async () => option?.click());
+  }
+  async function boundTo(deviceId: string, name: string) {
+    devices.emulators = [phone(deviceId, name, "Ada")];
+    vi.mocked(rpc.devices.emulatorBindingForBot).mockResolvedValue(binding(deviceId));
+    await act(async () => void queryClient.invalidateQueries());
+    await act(flush);
+  }
+
+  it("lets a bot use computers, or its phone, never both", async () => {
+    await render("Billing");
+    await openSettings();
+    expect(deviceField().textContent).toContain("Computer");
+    expect(container.querySelector('[id$="-own-computer"]')).not.toBeNull();
+    expect(container.querySelector('[id$="-use-computer"]')).not.toBeNull();
+
+    await boundTo("phone-1", "Test phone");
+    expect(deviceField().textContent).toContain("Phone");
+    expect(deviceField().closest("div")?.textContent).toContain("Test phone");
+    expect(container.querySelector('[id$="-own-computer"]')).toBeNull();
+    expect(container.querySelector('[id$="-use-computer"]')).toBeNull();
+  });
+
+  it("binds a phone that no bot holds, and offers none that another bot has", async () => {
+    devices.emulators = [phone("phone-2", "Free phone", null), phone("phone-3", "Taken", "Other")];
+    vi.mocked(rpc.devices.emulatorBinding).mockResolvedValue({
+      ...binding("phone-2"),
+      bindingId: null,
+      botId: null,
+    });
+    await render("Billing");
+    await openSettings();
+    await choose("Phone");
+    expect(document.body.textContent).toContain("Bind a phone to Ada");
+    const picker = [...document.querySelectorAll<HTMLElement>('[role="combobox"]')].find(
+      (field) => field.textContent === "Choose a phone",
+    )!;
+    await act(async () => picker.click());
+    const offered = [
+      ...document
+        .getElementById(picker.getAttribute("aria-controls")!)!
+        .querySelectorAll<HTMLElement>('[role="option"]'),
+    ];
+    expect(offered.map((option) => option.textContent)).toEqual(["Free phone"]);
+    await act(async () => offered[0]?.click());
+    await act(flush);
+    await act(flush);
+    const save = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
+      (button) => button.textContent === "Save",
+    )!;
+    expect(save.disabled).toBe(false);
+    await act(async () => save.click());
+    expect(rpc.devices.setEmulatorBinding).toHaveBeenCalledWith({
+      deviceId: "phone-2",
+      expectedBindingId: null,
+      botId: "bot-1",
+      modelKey: "autoglm-phone",
+    });
+  });
+
+  it("says so when every paired phone already belongs to a bot", async () => {
+    devices.emulators = [phone("phone-3", "Taken", "Other")];
+    await render("Billing");
+    await openSettings();
+    await choose("Phone");
+    expect(document.body.textContent).toContain(
+      "Every paired phone belongs to one bot. Pair another under Computers & phones.",
+    );
+    expect(
+      [...document.querySelectorAll("button")].some((button) => button.textContent === "Save"),
+    ).toBe(false);
+  });
+
+  it("asks before it unbinds the bot's phone, so the bot uses computers again", async () => {
+    await render("Billing");
+    await openSettings();
+    await boundTo("phone-1", "Test phone");
+    await choose("Computer");
+    expect(document.body.textContent).toContain("Unbind Test phone?");
+    expect(rpc.devices.setEmulatorBinding).not.toHaveBeenCalled();
+    const confirm = [...document.querySelectorAll("button")].find(
+      (button) => button.textContent === "Unbind",
+    );
+    await act(async () => confirm?.click());
+    expect(rpc.devices.setEmulatorBinding).toHaveBeenCalledWith({
+      deviceId: "phone-1",
+      expectedBindingId: "7a4f0f46-6a3e-4c39-9d4c-2cbb2b2b6b8a",
+      botId: null,
+    });
+  });
 });
 
 describe("BotSettings model choices", () => {

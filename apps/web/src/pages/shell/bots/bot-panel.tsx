@@ -31,12 +31,11 @@ import { ChevronDown, ChevronLeft, ChevronRight, MoreHorizontal, Plus, X } from 
 import type { ComponentProps, ReactNode } from "react";
 import { Suspense, useEffect, useId, useRef, useState } from "react";
 import { BotEmailAddressField, BotEmailRecipients } from "../../../components/BotEmailAddressField";
-import { ComputerAwake } from "../../../components/computers/ComputerAwake";
-import { ComputerHomeVersions } from "../../../components/computers/ComputerHomeVersions";
 import { ErrorBoundary, lazyOverlay, SectionLoadFailed } from "../../../components/ErrorBoundary";
 import { PagesList } from "../../../components/pages/PagesList";
 import { botProfilePatch } from "../../../lib/bots/bot-profile-patch";
 import { offerComposerText } from "../../../lib/composer/composer-draft";
+import { boundPhone, useBotPhoneBinding } from "../../../lib/computers/bot-phone-binding";
 import { lazyComponent } from "../../../lib/platform/preload-recovery";
 import { useSpaceQueries } from "../../../lib/query/query";
 import { errorText } from "../../../lib/query/user-error";
@@ -45,6 +44,7 @@ import { ROUTINE_PREVIEW_COUNT, RoutineList } from "../../routines/RoutineList";
 import { PanelHeader } from "../panel-header";
 import { AvatarStudioPopover } from "./avatar-studio-popover";
 import { BotAccessSection } from "./bot-access-section";
+import { BotDeviceRows } from "./bot-device-rows";
 import {
   ConversationModeRow,
   DescriptionGroup,
@@ -56,7 +56,6 @@ import {
   ToolsGroup,
   VoiceRow,
 } from "./bot-settings-sections";
-import { BrowserRoutingSetting } from "./browser-routing-setting";
 import { InlineProfileField } from "./inline-profile-field";
 import { InstructionSettings } from "./instruction-settings";
 import { MeetingSpeechSettings } from "./meeting-speech-settings";
@@ -100,6 +99,8 @@ export function BotSettings({
   onViewChange,
   onClose,
   computer,
+  phone,
+  onDeviceChanged,
   routines,
   onSave,
   onExport,
@@ -112,6 +113,9 @@ export function BotSettings({
   onViewChange?: (view: BotPanelView) => void;
   onClose?: () => void;
   computer?: ReactNode;
+  phone?: ReactNode;
+  /** Binding a phone also ends the bot's use of its owner's computer, so the bot is read again. */
+  onDeviceChanged?: () => unknown;
   routines?: Omit<ComponentProps<typeof RoutineList>, "preview">;
   focusModel?: number;
   onSave: (patch: {
@@ -239,6 +243,8 @@ export function BotSettings({
   }, [bot.disabledBuiltinTools]);
   // Shared with the model and voice settings, so a revisit paints at once and refreshes behind.
   const queries = useSpaceQueries();
+  // A bot drives its phone or computers, never both.
+  const onPhone = Boolean(boundPhone(useBotPhoneBinding(bot.id).data));
   const refresh = { refetchOnMount: "always" } as const;
   const voices = useQuery({ ...queries.voice.voices.queryOptions({ input: {} }), ...refresh }).data;
   const credentialsQuery = useQuery({ ...queries.models.credentials.queryOptions(), ...refresh });
@@ -752,6 +758,7 @@ export function BotSettings({
           {computer ? (
             <PanelSection label={<Trans>Computer</Trans>}>{computer}</PanelSection>
           ) : null}
+          {phone ? <PanelSection label={<Trans>Phone</Trans>}>{phone}</PanelSection> : null}
           {routines ? (
             <PanelSection
               label={
@@ -844,17 +851,17 @@ export function BotSettings({
                   void enqueueSave({ notifyOnFinish: checked });
                 }}
               />
-              <SwitchRow
-                id={`${ids}-own-computer`}
-                label={<Trans>Own computer</Trans>}
-                checked={computerMode === "dedicated"}
-                disabled={saving || !canEdit || bot.access === "selected"}
-                onChange={(checked) => setComputerMode(checked ? "dedicated" : "team")}
+              <BotDeviceRows
+                ids={ids}
+                bot={bot}
+                onPhone={onPhone}
+                mode={computerMode}
+                onModeChange={setComputerMode}
+                open={settingsOpen}
+                editable={canEdit}
+                disabled={saving || !canEdit}
+                onChanged={onDeviceChanged}
               />
-              {/* Read only once the settings are open: listing versions reads object storage. */}
-              {settingsOpen && canEdit ? <ComputerAwake botId={bot.id} /> : null}
-              {settingsOpen ? <ComputerHomeVersions botId={bot.id} /> : null}
-              {settingsOpen ? <BrowserRoutingSetting key={bot.id} botId={bot.id} /> : null}
               {changed.readAloud ? (
                 <SwitchRow
                   id={`${ids}-auto-speak`}
@@ -899,6 +906,7 @@ export function BotSettings({
             </SettingsCard>
             <PermissionsGroup
               ids={ids}
+              usesPhone={onPhone}
               allowsUserComputer={allowsUserComputer}
               onAllowsUserComputerChange={(checked) => {
                 const next = withBotUserComputer(disabledBuiltinTools, checked);

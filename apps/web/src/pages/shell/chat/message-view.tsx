@@ -26,6 +26,7 @@ import {
   productOffset,
   splitMentionText,
 } from "@rakazo/core";
+import { threadNoticeText } from "@rakazo/i18n/approval-action";
 import { skippedImageLabel } from "@rakazo/i18n/image-skip";
 import { webTokensForAppearance } from "@rakazo/ui-tokens";
 import { BotAvatar, cn, resolvePersonaColorDef } from "@rakazo/ui-web";
@@ -543,7 +544,7 @@ export const MessageView = memo(function MessageView({
                 className="flex items-center justify-center gap-2 py-1 text-body text-muted-foreground"
               >
                 <span className="text-warning">◷</span>
-                <span>{block.text}</span>
+                <span>{threadNoticeText(block)}</span>
               </div>
             );
           }
@@ -871,6 +872,7 @@ export const MessageView = memo(function MessageView({
                 ) : (
                   <AskCard
                     block={block}
+                    runId={message.runId ?? undefined}
                     answerIsSeparate={separateAnswers?.has(block)}
                     canAnswer={canAnswer}
                     canDismiss={canDismiss}
