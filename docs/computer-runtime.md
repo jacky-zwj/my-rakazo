@@ -213,3 +213,72 @@ stateDiagram-v2
   quarantined --> booting: Recover / Update / Reset
   quarantined --> quarantined: Replacement fails before stop
 ```
+
+### Android emulator live view
+
+On the host running the paired Android gateway, install the pinned scrcpy server for live viewing and touch input. The gateway checks its SHA-256 digest before pushing it to the emulator.
+
+```sh
+install -d ~/.cache/rakazo/phone
+cd ~/.cache/rakazo/phone
+curl -fLO https://github.com/Genymobile/scrcpy/releases/download/v3.3.4/scrcpy-server-v3.3.4
+echo '8588238c9a5a00aa542906b6ec7e6d5541d9ffb9b5d0f6e1bc0e365e2303079e  scrcpy-server-v3.3.4' | sha256sum -c -
+```
+
+Open the phone in the web sidebar to watch its screen. Select **Take control** to tap, drag or use Android Back and Home. **Release control** returns to viewing. The browser needs a direct network path to the gateway's WebRTC ICE address. The live stream uses Android's H.264 encoder and caps the long edge at 960 pixels and motion at 30 frames per second.
+
+### USB phone
+
+The gateway drives a phone connected over USB the same way it drives an emulator. On the phone:
+
+1. Turn on USB debugging in Developer options, choose **File transfer** as the USB mode, and allow the debugging prompt.
+2. On Xiaomi, vivo and similar systems, also turn on the USB debugging security setting; without it the system refuses injected taps.
+3. Disable the lock screen and keep the phone awake while charging: `adb shell svc power stayon true`.
+4. Open each bound app once to finish its first-run permission prompts and sign-in. System permission dialogs are outside the binding and stop a task.
+
+Pair the phone like an emulator, then start the gateway with its serial and no AVD name:
+
+```json
+{
+  "credentialsFile": "/path/to/phone-credentials.json",
+  "launcherPackage": "<launcher package>",
+  "target": { "serial": "<USB serial>" },
+  "apps": { "WeChat": "com.tencent.mm/.ui.LauncherUI" },
+  "foregroundApps": []
+}
+```
+
+Read both values on the phone:
+
+```sh
+adb devices -l
+adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME
+```
+
+The first prints the USB serial, which must be in state `device`; the second prints the launcher, which differs by vendor. Keep the phone's rendering resolution at or below 1080 by 2400: the screenshot sent to the phone model must stay under 2 MB and fit its context.
+
+### Phone location
+
+The owner turns on "Share this phone's location" under Settings → This phone in the mobile app (iOS and Android). The app then sends its fixes to `location/report` while it is in the foreground, and the server keeps only the latest one, per owner, until the owner turns sharing off or a week passes without a refresh. When a phone task starts, the run reads a fix reported in the last 15 minutes and places it on its device before the run's first look. The device needs the Rakazo phone helper:
+
+```sh
+bash packages/testkit/android/phone-text/build.sh <output-directory>
+adb -s <serial> install <output-directory>/bridge.apk
+```
+
+Each build is signed afresh, so uninstall `app.rakazo.test.phonebridge` before installing a rebuilt one. The gateway selects the helper as the mock location app and keeps the fix updated while the task runs. Android marks the fix as mock, so an app that refuses mock locations will not use it. The fix stays registered after the task until a later task replaces it, or removes it once the owner turns sharing off; Android may keep serving it as the last known location until the device gets a real one.
+
+### Phone keyboard
+
+When the planner asks a phone task to enter text (`enter_text`), the phone model taps the app's search box or text field to focus it, then the gateway types the planner's text through ADBKeyboard, the keyboard the AutoGLM phone agent uses. The gateway selects that keyboard for the entry and puts the owner's keyboard back afterwards. A step reports the text as entered only when the screen changed; it reports `unsupported_action`, typing nothing, when the keyboard is missing. Install the keyboard on the emulator or phone once:
+
+```sh
+curl -o ADBKeyboard.apk https://raw.githubusercontent.com/senzhk/ADBKeyBoard/master/ADBKeyboard.apk
+adb -s <serial> install ADBKeyboard.apk
+```
+
+Android lists a keyboard only a moment after it is installed, so wait before the first task that types.
+
+### Phone or computer
+
+A bot drives its phone or computers, never both. Under the bot's Settings, Device chooses between Computer and Phone. Computers are shared by every bot that uses them. A phone belongs to one bot, so the choice only offers phones no bot holds, and the bot's "Use my computer" permission stays off for as long as the phone is bound, whatever a client asks. A bot with a phone is offered none of the tools that drive a computer's screen or its owner's computer, and its panel shows the phone in place of the Computer section.
