@@ -282,7 +282,10 @@ export { SerenityMemoryProvider } from "./providers/memory/serenity/serenity-mem
 export { SupermemoryMemoryProvider } from "./providers/memory/supermemory/supermemory-memory-provider.js";
 export * from "./providers/messaging/sendblue/sendblue-emulator.js";
 export * from "./providers/messaging/slack/slack-install-provider.js";
-export { phoneBindingModel } from "./providers/model/autoglm/phone-binding-model.js";
+export {
+  phoneBindingModel,
+  resolvePhoneModelChoice,
+} from "./providers/model/autoglm/phone-binding-model.js";
 export * from "./providers/partner-program/dub/dub-partner-program.js";
 export * from "./providers/secret-store/infisical/infisical-secret-store.js";
 export {

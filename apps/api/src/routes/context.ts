@@ -37,8 +37,10 @@ import {
   modelProviderAllowlist,
   offeredCatalog,
   personalCliCatalogEntries,
+  phoneBindingModel,
   providerCatalogCache,
   providerLiveCatalogsForSpace,
+  resolvePhoneModelChoice,
   runsOnHostedCredits,
   savedCatalogSelections,
   scriptedCatalogEntry,
@@ -362,6 +364,13 @@ export function createRouterContext(deps: RouterDeps) {
     role: ModelRole,
     scope?: SettingsScope,
   ): Promise<Pick<ModelRoleView, "deploymentPrimary" | "deploymentIncluded">> => {
+    if (role === "phone") {
+      const model = await phoneBindingModel(deps.prisma, deps.secrets, actor, {
+        scope,
+        legacy: true,
+      });
+      return { deploymentPrimary: model?.choice ?? null };
+    }
     if (role === "main") {
       const settings = await deps.prisma.deploymentSettings.findUnique({
         where: { id: "default" },
@@ -572,6 +581,15 @@ export function createRouterContext(deps: RouterDeps) {
     options: { allowCli?: boolean } = {},
   ): Promise<void> => {
     if (choices.length === 0) return;
+    if (role === "phone") {
+      for (const choice of choices) {
+        if (!(await resolvePhoneModelChoice(deps.prisma, deps.secrets, actor, choice, reads)))
+          throw new ORPCError("BAD_REQUEST", {
+            message: "Choose a connected Chat Completions model that can read phone screenshots.",
+          });
+      }
+      return;
+    }
     const catalog = await modelRoleCatalog(actor, role, "runnable", reads);
     for (const choice of choices) {
       assertModelProviderAllowed(choice.provider);

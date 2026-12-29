@@ -402,6 +402,8 @@ function describeApprovalAction(
     return `Create space “${name}”`;
   }
   if (toolName === PHONE_NAVIGATION_TOOL) {
+    if (Object.keys(args).length === 0 || typeof args.instruction === "string")
+      return "Run the requested task on the phone";
     if (typeof args.enter_text === "string") return "Enter text on the phone";
     if (typeof args.replace_text === "string")
       return args.replace_text === "" ? "Clear the phone text field" : "Replace text on the phone";

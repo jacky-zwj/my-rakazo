@@ -13,7 +13,7 @@ import { ClientError } from "@rakazo/core";
 import { stableJsonValue } from "@rakazo/core/node/approval-effect-key";
 import type { PrismaClient } from "../database/client.js";
 import { runAsSystem } from "../database/row-security.js";
-import { appliedModelRole } from "../models/model-roles.js";
+import { appliedPhoneModelRole } from "../models/model-roles.js";
 import { lockOwner } from "../spaces/name-claims.js";
 import { lockPhonePairing, phoneHasManualControl } from "./phone-control-leases.js";
 
@@ -112,7 +112,7 @@ export function setEmulatorBinding(
         if (bot.phoneBinding && bot.phoneBinding.deviceId !== deviceId) {
           throw new EmulatorBindingRefusal("CONFLICT", "That bot already has an emulator");
         }
-        const { primary, backups } = await appliedModelRole(tx, actor, "computer");
+        const { primary, backups } = await appliedPhoneModelRole(tx, actor);
         if (
           ![primary, ...backups].some(
             (choice) => choice && modelRoleChoiceKey(choice) === target.model.key,
@@ -120,7 +120,7 @@ export function setEmulatorBinding(
         ) {
           throw new EmulatorBindingRefusal(
             "CONFLICT",
-            "The Computer model changed. Open the binding again",
+            "The phone model changed. Open the binding again",
           );
         }
         if (

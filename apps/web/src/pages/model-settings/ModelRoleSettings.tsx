@@ -17,6 +17,8 @@ import {
   modelConnectionNames,
   modelRoleChoiceKey,
   modelSupportsRole,
+  OPENAI_COMPATIBLE_PROVIDER_ID,
+  phoneModelOptions,
   roleModelLabel,
 } from "@rakazo/contracts";
 import {
@@ -160,7 +162,7 @@ export function ModelRoleSettings({
     // Approval includes decision models. Computer can use the main catalogue without
     // the main-only CLI setup entries or models that explicitly lack image input.
     const catalogInput = {
-      role: role === "approval" ? "approval" : "main",
+      role: role === "computer" ? "main" : role,
       expectedUserId: userId,
     } as const;
     const catalogQuery = {
@@ -243,11 +245,10 @@ export function ModelRoleSettings({
   });
   // Grouped by the connection that runs them. Personal CLI connections can only run as the main
   // primary model, never as backups or other roles.
-  const options: RoleModelOption[] = connectedBackupOptions(
-    localizedCatalog,
-    credentials,
-    role === "computer",
-    false,
+  const options: RoleModelOption[] = (
+    role === "phone"
+      ? phoneModelOptions(localizedCatalog, credentials)
+      : connectedBackupOptions(localizedCatalog, credentials, role === "computer", false)
   ).map(toRoleOption);
   const cliPrimaryOptions: RoleModelOption[] =
     role === "main"
@@ -297,8 +298,16 @@ export function ModelRoleSettings({
     credentialId: organizationChoiceKey(connection.id),
   }));
   const primaryOptions = [...options, ...cliPrimaryOptions, ...organizationOptions];
-  const backupProviders = filterRoleConnectProviders(providers, state.catalog, false);
-  const primaryProviders = filterRoleConnectProviders(providers, state.catalog, role === "main");
+  const roleProviders =
+    role === "phone"
+      ? providers.filter((provider) => provider.id === OPENAI_COMPATIBLE_PROVIDER_ID)
+      : providers;
+  const backupProviders = filterRoleConnectProviders(roleProviders, state.catalog, false);
+  const primaryProviders = filterRoleConnectProviders(
+    roleProviders,
+    state.catalog,
+    role === "main",
+  );
   const selectOrganization = useSave({
     failed: t`Could not save organization model`,
     save: (id: string | null, client) => client.models.organizationConnections.select({ id }),

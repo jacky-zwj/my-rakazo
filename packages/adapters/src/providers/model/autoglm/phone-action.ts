@@ -4,9 +4,10 @@ import { z } from "zod";
 const MAX_RESPONSE_CHARS = 16_384;
 const MAX_TEXT_CHARS = 4_096;
 const MAX_WAIT_MS = 5_000;
-const ANSWER = /^(?:<think>[\s\S]*?<\/think>\s*)?<answer>([\s\S]*)<\/answer>$/u;
+const ANSWER = /^(?:(?!<\/?answer>)[\s\S])*<answer>((?:(?!<\/?answer>)[\s\S])*)<\/answer>$/u;
 const CALL = /^(do|finish)\s*\(([\s\S]*)\)$/u;
 const CALL_START = /(?<!\w)(?:do|finish)[ \t]*\(/gu;
+const NESTED_LAUNCH = /^action\s*=\s*"Launch\(app\s*=\s*("(?:[^"\\\r\n]|\\.)*")$/u;
 type Argument = string | number[];
 
 const completion = z.object({
@@ -29,17 +30,25 @@ export function readAutoGlmPhoneCompletion(json: unknown): PhoneDecision | null 
 }
 
 /** The protocol uses named arguments with string literals and coordinate pairs. */
-function readArguments(source: string): Map<string, Argument> | undefined {
+function readArguments(
+  source: string,
+  multilineFinish: boolean,
+): Map<string, Argument> | undefined {
   const args = new Map<string, Argument>();
   const field =
-    /\s*([a-z_]+)\s*=\s*("(?:[^"\\\n\r]|\\.)*"|\[\s*(?:0|[1-9]\d*)\s*,\s*(?:0|[1-9]\d*)\s*\])\s*/uy;
+    /\s*([a-z_]+)\s*=\s*("(?:[^"\\]|\\.)*"|\[\s*(?:0|[1-9]\d*)\s*,\s*(?:0|[1-9]\d*)\s*\])\s*/uy;
   let offset = 0;
   while (offset < source.length) {
     field.lastIndex = offset;
     const entry = field.exec(source);
     if (!entry || args.has(entry[1]!)) return undefined;
     const [, name, literal] = entry;
-    args.set(name!, JSON.parse(literal!) as Argument);
+    // The endpoint can put literal line breaks in a finish summary. Action strings
+    // still have to use the exact JSON escaping required by the input protocol.
+    const json = multilineFinish
+      ? literal!.replace(/[\r\n]/gu, (line) => (line === "\n" ? "\\n" : "\\r"))
+      : literal!;
+    args.set(name!, JSON.parse(json) as Argument);
     offset = field.lastIndex;
     if (offset === source.length) break;
     if (source[offset] !== "," || offset === source.length - 1) return undefined;
@@ -56,6 +65,11 @@ function point(value: Argument | undefined): PhonePoint | undefined {
 function nonblank(value: Argument | undefined, max = MAX_TEXT_CHARS): string | undefined {
   if (typeof value !== "string" || !value.trim() || value.length > max) return undefined;
   return value;
+}
+
+function launchApp(value: Argument | undefined): PhoneDecision | null {
+  const app = nonblank(value, 256);
+  return app ? { kind: "launchApp", app } : null;
 }
 
 function waitMs(value: Argument | undefined): number | undefined {
@@ -88,7 +102,12 @@ export function parseAutoGlmPhoneAction(response: string): PhoneDecision | null 
   if (!call) return null;
   let args: Map<string, Argument> | undefined;
   try {
-    args = readArguments(call[2]!.trim());
+    const fields = call[2]!.trim();
+    // The provider can nest a launch in the action field. The complete app name
+    // still goes through the caller's binding check before the device can open it.
+    const nestedLaunch = call[1] === "do" && NESTED_LAUNCH.exec(fields);
+    if (nestedLaunch) return launchApp(JSON.parse(nestedLaunch[1]!));
+    args = readArguments(fields, call[1] === "finish");
   } catch {
     return null;
   }
@@ -99,10 +118,8 @@ export function parseAutoGlmPhoneAction(response: string): PhoneDecision | null 
   }
 
   switch (args.get("action")) {
-    case "Launch": {
-      const app = nonblank(args.get("app") ?? args.get("app_name"), 256);
-      return args.size === 2 && app ? { kind: "launchApp", app } : null;
-    }
+    case "Launch":
+      return args.size === 2 ? launchApp(args.get("app") ?? args.get("app_name")) : null;
     case "Tap": {
       const target = point(args.get("element"));
       if (!target) return null;

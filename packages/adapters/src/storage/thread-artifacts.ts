@@ -61,6 +61,8 @@ export async function attachWorkspaceFileToThread(
     operationId: string;
     name?: string;
     description?: string;
+    /** Keep personal device files readable only by the owner, including in a shared chat. */
+    ownerOnly?: true;
     /** Checkpoint a caller's durable state atomically with attachment creation. */
     onAttached?: (tx: Prisma.TransactionClient, artifact: Artifact) => Promise<void>;
   },
@@ -90,7 +92,9 @@ export async function attachWorkspaceFileToThread(
     botId: input.botId,
     signal: new AbortController().signal,
   };
-  const memberUserId = await runPrivateMember(deps.prisma, input.runId);
+  const memberUserId = input.ownerOnly
+    ? input.userId
+    : await runPrivateMember(deps.prisma, input.runId);
   const stored = await deps.artifacts.put({ name, mimeType, bytes: input.bytes }, context);
   const hash = createHash("sha256").update(input.bytes).digest("hex");
   // Once the callback returns, a lost commit response can hide a committed row.

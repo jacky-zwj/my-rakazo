@@ -20,7 +20,7 @@ export interface PhoneRunControl {
 
 type PhoneRunOwner = { id: string; workerId: string; fence: number };
 
-const PHONE_CONTROL_MS = 100_000;
+const PHONE_CONTROL_RELEASE_GRACE_MS = 10_000;
 const cleared = { runId: null, runFence: null, expiresAt: null };
 const activePairing = { kind: PAIRED_DEVICE_KIND.emulator, revokedAt: null };
 
@@ -93,6 +93,7 @@ export function acquirePhoneRunControl(
   prisma: PrismaClient,
   target: PhoneControlTarget,
   run: PhoneRunOwner,
+  timeoutMs: number,
 ): Promise<PhoneRunControl | undefined> {
   return runAsSystem("acquire phone input control", () =>
     prisma.$transaction(async (tx) => {
@@ -113,7 +114,7 @@ export function acquirePhoneRunControl(
         runId: run.id,
         runFence: run.fence,
         generation: (current?.generation ?? 0) + 1,
-        expiresAt: new Date(now.getTime() + PHONE_CONTROL_MS),
+        expiresAt: new Date(now.getTime() + timeoutMs + PHONE_CONTROL_RELEASE_GRACE_MS),
       };
       await tx.phoneControlLease.upsert({
         where: { deviceId: target.deviceId },

@@ -76,7 +76,7 @@ import type { RunExecutorServices, RunHold } from "../lifecycle/run-attempt.js";
 import { bindRunShutdown } from "../lifecycle/run-attempt.js";
 import { APPROVED_EFFECT_REPLAY_ORDER } from "../lifecycle/run-effects.js";
 import { createRunWorkspaceCheckpoint, failRunBeforeTurn } from "../lifecycle/run-lifecycle.js";
-import { loadPhoneRunBinding } from "../phone/phone-run-binding.js";
+import type { loadPhoneRunBinding } from "../phone/phone-run-binding.js";
 import {
   BUILTIN_AGENT_TOOL_NAMES,
   devSandboxAvailability,
@@ -110,10 +110,15 @@ import { createRunTrustLoaders } from "./run-trust.js";
 /** Undefined when the run cannot start its model: it was failed instead of starting a turn. */
 export async function startTurnModel(
   hold: RunHold,
-  parts: { saved: SavedTurn; records: RunRecords },
+  parts: {
+    saved: SavedTurn;
+    records: RunRecords;
+    phone?: Awaited<ReturnType<typeof loadPhoneRunBinding>>;
+  },
 ) {
   const { deps, run, runId, workerId, fence, attempt, secrets: runSecrets } = hold;
   const { pinnedTurnFailure, pinnedTurnModels } = parts.saved;
+  const phoneChoice = parts.phone?.choice;
   const { bot, main, modelChoice, modelLocked, lockedTurnError, overrideCredential, settings } =
     parts.records;
   const runDeployment = deps.deploymentModelConfigured ? resolveDeploymentModel() : null;
@@ -125,6 +130,7 @@ export async function startTurnModel(
   };
   const runtimeFallback = runtimeFallbackModel(deps.runtime);
   const pinError =
+    !phoneChoice &&
     !pinnedTurnModels &&
     (run.modelPinned || modelLocked) &&
     !(
@@ -136,22 +142,39 @@ export async function startTurnModel(
     )
       ? pinnedModelCredentialError(modelChoice, overrideCredential)
       : undefined;
-  const selected = pinnedTurnModels
-    ? {
-        provider: pinnedTurnModels.main.provider,
-        id: pinnedTurnModels.main.id,
-        thinkingLevel: pinnedTurnModels.main.thinkingLevel,
-        credential: null,
-        connectionId: pinnedTurnModels.main.connectionId,
-        fixedPersonalConnection: pinnedTurnModels.main.fixedPersonalConnection,
-      }
-    : selectConfiguredModel({
-        override: modelChoice,
-        overrideCredential,
-        main,
-        hostedProvider: billingEnabled ? resolveDeploymentModel().provider : undefined,
-        defaults,
-      });
+  const selected =
+    phoneChoice && parts.phone
+      ? {
+          provider: phoneChoice.provider,
+          id: phoneChoice.modelId,
+          thinkingLevel: phoneChoice.thinkingLevel as AgentRunRequest["model"]["thinkingLevel"],
+          credential: await findConnectedModelCredential(
+            deps.prisma,
+            deps.secretStore,
+            run,
+            phoneChoice.provider,
+            phoneChoice.modelId,
+            { credentialId: phoneChoice.credentialId },
+          ),
+          connectionId: phoneChoice.credentialId,
+          fixedPersonalConnection: true,
+        }
+      : pinnedTurnModels
+        ? {
+            provider: pinnedTurnModels.main.provider,
+            id: pinnedTurnModels.main.id,
+            thinkingLevel: pinnedTurnModels.main.thinkingLevel,
+            credential: null,
+            connectionId: pinnedTurnModels.main.connectionId,
+            fixedPersonalConnection: pinnedTurnModels.main.fixedPersonalConnection,
+          }
+        : selectConfiguredModel({
+            override: modelChoice,
+            overrideCredential,
+            main,
+            hostedProvider: billingEnabled ? resolveDeploymentModel().provider : undefined,
+            defaults,
+          });
   const selectedProvider = selected.provider ?? runtimeFallback?.provider;
   const selectedModelId = selected.id ?? runtimeFallback?.id;
   // A missing or refused connection of the user's own fails every scheduled run alike.
@@ -174,7 +197,7 @@ export async function startTurnModel(
       });
     }
   };
-  if (pinnedTurnFailure || lockedTurnError) {
+  if (!phoneChoice && (pinnedTurnFailure || lockedTurnError)) {
     await failRunBeforeModel((pinnedTurnFailure ?? lockedTurnError)!, !lockedTurnError);
     return;
   }
@@ -183,6 +206,7 @@ export async function startTurnModel(
     return;
   }
   if (
+    !phoneChoice &&
     !pinnedTurnModels &&
     (run.modelPinned || modelLocked) &&
     (selected.provider !== modelChoice.modelProvider || selected.id !== modelChoice.modelId)
@@ -190,7 +214,7 @@ export async function startTurnModel(
     await failRunBeforeModel(PINNED_PROVIDER_NOT_CONNECTED, true);
     return;
   }
-  const scripted = deps.runtime.describe().capabilities.scripted;
+  const scripted = !phoneChoice && deps.runtime.describe().capabilities.scripted;
   const registerRunSecrets = (values: string[]) => runSecrets.push(...values);
   const explicitModelPicker =
     run.trigger === "user" && !parts.records.thread.groupId && parts.records.composerModelPicker;
@@ -237,14 +261,15 @@ export async function startTurnModel(
   // A pin stays as it was created. Unpinned runs still record the model they
   // used; modelPinned is what keeps that record from becoming the next choice.
   // Start the write now and await it before opening the model stream so it overlaps later reads.
-  const recordModelWrite: Promise<void> = !run.modelPinned
-    ? deps.prisma.run
-        .updateMany({
-          where: { id: runId, status: "running", leaseOwner: workerId, leaseFence: fence },
-          data: { modelProvider: runModelProvider, modelId: runModelId },
-        })
-        .then(() => undefined)
-    : Promise.resolve();
+  const recordModelWrite: Promise<void> =
+    !run.modelPinned || phoneChoice
+      ? deps.prisma.run
+          .updateMany({
+            where: { id: runId, status: "running", leaseOwner: workerId, leaseFence: fence },
+            data: { modelProvider: runModelProvider, modelId: runModelId },
+          })
+          .then(() => undefined)
+      : Promise.resolve();
   return {
     scripted,
     backups,
@@ -503,6 +528,8 @@ export async function resolveRunCapabilities(
     model: StartedTurnModel;
     computer: PreparedRunComputer;
     preloaded?: PreloadedRunMetadata;
+    phoneNavigation?: Awaited<ReturnType<typeof loadPhoneRunBinding>>;
+    directPhone?: boolean;
   },
 ) {
   const { browser } = services;
@@ -609,12 +636,10 @@ export async function resolveRunCapabilities(
       nonOwnerChatRun,
     );
   const disabledBuiltinTools = disabledBuiltinToolSet(bot.disabledBuiltinTools);
-  const phoneNavigation = await loadPhoneRunBinding(
-    hold,
-    parts.records,
-    { ownerStartedRun, voiceCall, disabledBuiltinTools },
-    resolveCheckpointModel,
-  );
+  const phoneNavigation =
+    parts.phoneNavigation?.choice && deps.userDevices?.phoneDevice
+      ? parts.phoneNavigation
+      : undefined;
   // Saved identities win on resume, including when the setting was cleared meanwhile.
   const computerModel =
     pinnedTurnModels?.computer ??
@@ -669,6 +694,7 @@ export async function resolveRunCapabilities(
     mainRunModel,
     computerModel,
     phoneNavigation,
+    directPhone: parts.directPhone,
     sourceMessage,
     ownerStartedRun,
     directOwnerChatRun,

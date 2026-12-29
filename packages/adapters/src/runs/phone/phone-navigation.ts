@@ -110,6 +110,12 @@ export async function drivePhoneNavigation({
             throw error;
           });
           if (result.status === "applied") {
+            if (action.kind === "tap" && targets[progress.verified]?.field === true) {
+              const text = targets[progress.verified]?.text;
+              taps ??= { text: text ?? "", count: 0 };
+              if (taps.text !== text) taps = { text: text ?? "", count: 0 };
+              taps.count++;
+            }
             await save(
               action.kind === "replaceText"
                 ? { pending: null, verified: progress.verified + 1, applied: progress.applied + 1 }
@@ -196,7 +202,7 @@ export async function drivePhoneNavigation({
           if (decision.kind === "tap" && decision.reviewHint === undefined) {
             taps ??= { text: target.text, count: 0 };
             if (taps.text !== target.text) taps = { text: target.text, count: 0 };
-            if (++taps.count > MAX_FIELD_TAPS)
+            if (taps.count >= MAX_FIELD_TAPS)
               throw new PhoneNavigationStopped(
                 "CONFLICT",
                 "The phone model did not find a text field.",
@@ -205,6 +211,8 @@ export async function drivePhoneNavigation({
           }
           if (
             decision.kind === "wait" ||
+            decision.kind === "swipe" ||
+            decision.kind === "back" ||
             decision.kind === "requestTakeover" ||
             decision.kind === "requestChoice" ||
             (decision.kind === "launchApp" && decision.app === target.name)

@@ -4556,6 +4556,11 @@ msgstr "Работа с компьютером"
 msgid "Computer-use model"
 msgstr "Модель для работы с компьютером"
 
+#: apps/mobile/app/(settings)/models.tsx
+#: apps/web/src/pages/model-settings/ModelSettingsOverlay.tsx
+msgid "Phone model"
+msgstr "Модель для управления телефоном"
+
 #: apps/mobile/app/(settings)/_layout.tsx
 #: apps/mobile/app/(settings)/account.tsx
 #: apps/web/src/pages/settings/settings-nav.ts

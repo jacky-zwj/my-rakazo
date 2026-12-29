@@ -20,8 +20,10 @@ import { estimateTextTokens, lowTextTokens } from "../../../runtime/context/cont
 import { createOpenAiCompatibleFetch } from "../../../runtime/pi/models/pi-openai-compatible-provider.js";
 import { readAutoGlmPhoneCompletion } from "./phone-action.js";
 import { AUTOGLM_PHONE_PROMPT } from "./phone-completion.prompt.js";
+import { PhoneDecisionFormatError } from "./phone-decision-error.js";
 
 const DEFAULT_MAX_OUTPUT_TOKENS = 2_048;
+const MAX_RETRY_OUTPUT_TOKENS = 4_096;
 const MAX_CONTEXT_TOKENS = 20_000;
 const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
 const MAX_REPLY_BYTES = 64_000;
@@ -47,6 +49,7 @@ interface PhoneStepRequest {
   doneWhen?: string;
   confirmed?: readonly string[];
   observation: PhoneObservation;
+  retryTruncatedOutput?: true;
 }
 
 function stepBody(modelId: string, maxTokens: number, request: PhoneStepRequest) {
@@ -125,7 +128,10 @@ export async function requestAutoGlmPhoneDecision(
     ...policy,
     headers: model.headers,
   });
-  const output = Math.min(model.maxTokens ?? DEFAULT_MAX_OUTPUT_TOKENS, DEFAULT_MAX_OUTPUT_TOKENS);
+  const output = Math.min(
+    model.maxTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
+    request.retryTruncatedOutput ? MAX_RETRY_OUTPUT_TOKENS : DEFAULT_MAX_OUTPUT_TOKENS,
+  );
   const { inputTokensEstimate, lowInputTokens, body } = stepBody(model.id, output, request);
   if (
     !Number.isInteger(output) ||
@@ -194,7 +200,12 @@ export async function requestAutoGlmPhoneDecision(
       };
     }
     const decision = readAutoGlmPhoneCompletion(json);
-    if (!decision) throw new ModelOutputError("The phone model did not return one complete action");
+    if (!decision) {
+      const ended = z
+        .object({ choices: z.tuple([z.object({ finish_reason: z.literal("length") })]) })
+        .safeParse(json);
+      throw new PhoneDecisionFormatError(ended.success);
+    }
     return decision;
   } catch (error) {
     if (context.signal.aborted) {

@@ -257,6 +257,18 @@ adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c 
 
 The first prints the USB serial, which must be in state `device`; the second prints the launcher, which differs by vendor. Keep the phone's rendering resolution at or below 1080 by 2400: the screenshot sent to the phone model must stay under 2 MB and fit its context.
 
+If you lower the render size, scale the Android display density by the same ratio to preserve the launcher layout. On a phone with a physical size of 1080 by 2400 and density 480, use `adb shell wm size 720x1600` with `adb shell wm density 320`. Restore the defaults with `adb shell wm size reset` and `adb shell wm density reset`.
+
+### Phone chat
+
+In the owner's direct chat with a phone-bound bot, Rakazo sends the user's instruction to the configured phone model. The model receives a fresh screenshot between actions and can continue through multiple screens in one task. The task uses the existing phone approval rules, app binding and manual takeover. In Auto approval mode, a phone task that needs approval asks the owner without invoking a separate reviewer.
+
+Choose the primary and optional backup under **Settings → Models → Phone model**. The picker lists connected models that accept images over OpenAI-compatible Chat Completions. An existing phone binding can keep using its previous compatible computer model until you choose a phone model. If a model returns an incomplete action, Rakazo observes the current screen and retries that step before moving to a configured backup.
+
+A new phone chat task can make up to 60 decisions, including retries that read a fresh screenshot. Each stretch of automatic control has an eight-minute time limit. If you take over and return control, the task continues with its remaining steps.
+
+When the task finishes and verifies the result, Rakazo releases control and attaches that final screenshot to the reply. Only the phone's owner can open the attachment.
+
 ### Phone location
 
 The owner turns on "Share this phone's location" under Settings → This phone in the mobile app (iOS and Android). The app then sends its fixes to `location/report` while it is in the foreground, and the server keeps only the latest one, per owner, until the owner turns sharing off or a week passes without a refresh. When a phone task starts, the run reads a fix reported in the last 15 minutes and places it on its device before the run's first look. The device needs the Rakazo phone helper:
@@ -270,7 +282,7 @@ Each build is signed afresh, so uninstall `app.rakazo.test.phonebridge` before i
 
 ### Phone keyboard
 
-When the planner asks a phone task to enter text (`enter_text`), the phone model taps the app's search box or text field to focus it, then the gateway types the planner's text through ADBKeyboard, the keyboard the AutoGLM phone agent uses. The gateway selects that keyboard for the entry and puts the owner's keyboard back afterwards. A step reports the text as entered only when the screen changed; it reports `unsupported_action`, typing nothing, when the keyboard is missing. Install the keyboard on the emulator or phone once:
+When the planner asks a phone task to enter text (`enter_text`), the phone model taps the app's search box, text field, or the control that opens that field, then the gateway types the planner's text through ADBKeyboard, the keyboard the AutoGLM phone agent uses. A live map may keep changing pixels; the tap still goes through while the same app stays in front. The gateway selects that keyboard for the entry and puts the owner's keyboard back afterwards. A step reports the text as entered only when the screen changed; it reports `unsupported_action`, typing nothing, when the keyboard is missing. Install the keyboard on the emulator or phone once:
 
 ```sh
 curl -o ADBKeyboard.apk https://raw.githubusercontent.com/senzhk/ADBKeyBoard/master/ADBKeyboard.apk

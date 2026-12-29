@@ -412,23 +412,28 @@ async function dispatchTimedTool(
       return refuse(
         refusal("phone_navigation_unavailable", "Phone navigation is unavailable in this chat."),
       );
-    const input = phoneNavigationArgs.safeParse(args);
-    if (
-      !input.success ||
-      input.data.apps.some((name) => !binding.apps.some((app) => app.name === name))
-    )
-      return refuse(refusal("phone_apps_invalid", "Choose up to four configured phone apps."));
-    if (
-      input.data.replace_text !== undefined &&
-      !binding.apps.some((app) => app.name === input.data.apps[0] && app.textInput)
-    )
-      return refuse(
-        refusal(
-          "phone_text_unavailable",
-          "The selected app does not support phone text replacement.",
-        ),
-      );
-    args = input.data;
+    if (ctx.tools.directPhone) {
+      if (Object.keys(args).length)
+        return refuse(refusal("phone_task_invalid", "The phone task uses the original message."));
+    } else {
+      const input = phoneNavigationArgs.safeParse(args);
+      if (
+        !input.success ||
+        input.data.apps.some((name) => !binding.apps.some((app) => app.name === name))
+      )
+        return refuse(refusal("phone_apps_invalid", "Choose up to four configured phone apps."));
+      if (
+        input.data.replace_text !== undefined &&
+        !binding.apps.some((app) => app.name === input.data.apps[0] && app.textInput)
+      )
+        return refuse(
+          refusal(
+            "phone_text_unavailable",
+            "The selected app does not support phone text replacement.",
+          ),
+        );
+      args = input.data;
+    }
   }
   if (COMPUTER_TOOL_NAMES.has(name) && ctx.computer?.available === false) {
     return refuse(refusal("computer_unavailable", computerUnavailableToolReason(name)));

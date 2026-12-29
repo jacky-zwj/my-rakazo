@@ -1,13 +1,17 @@
+import type { PhoneObservation } from "@rakazo/adapter-kit";
 import type { MessageBlock } from "@rakazo/contracts";
 import { CATALOG_APPROVAL_TOOL, PHONE_NAVIGATION_TOOL } from "@rakazo/contracts";
+import { messageBlockForArtifact } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
 import { Prisma, releaseStoppedPhoneControls } from "@rakazo/db";
+import { getLogger } from "@rakazo/logging";
 import {
   approvalRoutesMatch,
   boundDirectApprovalDetails,
   boundDirectApprovalRequest,
   completeExternalEffect,
 } from "../../approvals/approval-effect.js";
+import { attachWorkspaceFileToThread } from "../../storage/thread-artifacts.js";
 import type { RunContext } from "../assembly/run-context.js";
 import type { ToolCall } from "../tools/run-tool-gate.js";
 import type { PhoneNavigationCheckpoint } from "./phone-navigation-checkpoint.js";
@@ -46,11 +50,18 @@ function withPhoneRunLease<T>(
   write: (tx: Prisma.TransactionClient) => Promise<T>,
 ): Promise<T> {
   return prisma.$transaction(async (tx) => {
-    await tx.$queryRaw`SELECT id FROM runs WHERE id = ${ctx.runId} FOR SHARE`;
-    const live = await tx.run.findFirst({ where: phoneRunLeaseWhere(ctx), select: { id: true } });
-    if (!live) throw new Error("Run lease expired during phone navigation");
+    await lockPhoneRunLease(tx, ctx);
     return write(tx);
   });
+}
+
+async function lockPhoneRunLease(
+  tx: Prisma.TransactionClient,
+  ctx: Pick<RunContext, "runId" | "workerId" | "fence">,
+) {
+  await tx.$queryRaw`SELECT id FROM runs WHERE id = ${ctx.runId} FOR SHARE`;
+  const live = await tx.run.findFirst({ where: phoneRunLeaseWhere(ctx), select: { id: true } });
+  if (!live) throw new Error("Run lease expired during phone navigation");
 }
 
 export function writePhoneNavigationCheckpoint(
@@ -81,6 +92,53 @@ export function finishPhoneNavigationEffect(ctx: RunContext, call: ToolCall, res
       throw new Error("Phone navigation result could not be saved");
     return result;
   });
+}
+
+export async function finishPhoneTaskWithScreenshot(
+  ctx: RunContext,
+  call: ToolCall,
+  result: { status: "completed"; summary: string; applied: number },
+  frame: PhoneObservation,
+) {
+  const { deps, run } = ctx;
+  if (deps.artifacts) {
+    try {
+      ctx.context.signal.throwIfAborted();
+      const extension = frame.mimeType === "image/jpeg" ? "jpg" : "png";
+      const stamp = frame.capturedAt.replaceAll(":", "-");
+      const { block } = await attachWorkspaceFileToThread(
+        { ...deps, artifacts: deps.artifacts },
+        {
+          spaceId: run.spaceId,
+          userId: run.userId,
+          botId: run.botId,
+          runId: run.id,
+          filePath: `phone-screenshot-${stamp}.${extension}`,
+          bytes: frame.image,
+          operationId: run.id,
+          ownerOnly: true,
+          // Save the image reference with the result so replay can reply without another capture.
+          async onAttached(tx, artifact) {
+            ctx.context.signal.throwIfAborted();
+            await lockPhoneRunLease(tx, ctx);
+            const screenshot = messageBlockForArtifact(artifact);
+            if (!(await call.persistEffectResult({ ...result, screenshot }, tx)))
+              throw new Error("Phone navigation result could not be saved");
+          },
+        },
+      );
+      return { ...result, screenshot: block };
+    } catch (error) {
+      ctx.context.signal.throwIfAborted();
+      const effect = await deps.prisma.externalEffect.findUnique({
+        where: { id: call.applied!.effect.id },
+        select: { status: true, result: true },
+      });
+      if (effect?.status === "completed") return effect.result;
+      getLogger().warn("phone screenshot could not be attached", { error });
+    }
+  }
+  return finishPhoneNavigationEffect(ctx, call, { ...result, screenshotUnavailable: true });
 }
 
 /** Stop holds the cancelled run rows, so a worker can no longer change these checkpoints. */

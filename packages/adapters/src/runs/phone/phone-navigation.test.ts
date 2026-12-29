@@ -107,7 +107,6 @@ it("has the phone model find the field, then types the text that was asked for",
 
 it.each([
   { kind: "tap", point: { x: 10, y: 10 }, reviewHint: "支付" } as const,
-  { kind: "swipe", start: { x: 500, y: 750 }, end: { x: 500, y: 250 } } as const,
   { kind: "launchApp", app: "Different App" } as const,
 ])("blocks a $kind the phone model proposes while looking for the field", async (decision) => {
   const result = await drivePhoneNavigation({
@@ -123,6 +122,63 @@ it.each([
     textVerified: false,
     reason: "The phone model proposed an action outside this task.",
   });
+});
+
+it("lets the phone model swipe or go back while looking for the field", async () => {
+  const actions: PhoneAction[] = [];
+  const result = await drivePhoneNavigation({
+    device: {
+      observe: () => phone(settings).observe(signal),
+      async act(_frameId, action) {
+        actions.push(action);
+        return { status: "applied" };
+      },
+    },
+    approvedPackages: new Set([launcher, settings]),
+    targets: [search],
+    async decide() {
+      if (actions.length === 0)
+        return { kind: "swipe", start: { x: 500, y: 750 }, end: { x: 500, y: 250 } };
+      if (actions.length === 1) return { kind: "back" };
+      return { kind: "replaceText", text: "ignored" };
+    },
+    signal,
+  });
+  expect(actions).toEqual([
+    { kind: "swipe", start: { x: 500, y: 750 }, end: { x: 500, y: 250 } },
+    { kind: "back" },
+    { kind: "replaceText", text: "征服" },
+  ]);
+  expect(result).toMatchObject({ status: "completed", textVerified: true, applied: 3 });
+});
+
+it("does not spend the field-tap budget on taps the phone never applied", async () => {
+  const actions: PhoneAction[] = [];
+  let attempts = 0;
+  const result = await drivePhoneNavigation({
+    device: {
+      observe: () => phone(settings).observe(signal),
+      async act(_frameId, action) {
+        attempts++;
+        if (attempts <= 4) return { status: "not_applied", reason: "stale_frame" };
+        actions.push(action);
+        return { status: "applied" };
+      },
+    },
+    approvedPackages: new Set([launcher, settings]),
+    targets: [search],
+    async decide() {
+      return actions.some((action) => action.kind === "tap")
+        ? { kind: "replaceText", text: "ignored" }
+        : { kind: "tap", point: { x: 100, y: 10 + attempts } };
+    },
+    signal,
+  });
+  expect(actions).toEqual([
+    { kind: "tap", point: { x: 100, y: 14 } },
+    { kind: "replaceText", text: "征服" },
+  ]);
+  expect(result).toMatchObject({ status: "completed", textVerified: true });
 });
 
 it("stops looking for the field after three taps", async () => {

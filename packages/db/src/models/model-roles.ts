@@ -119,6 +119,17 @@ export async function appliedModelRole(
   );
 }
 
+/** Phone bindings created before the phone model role used the computer model list. */
+export async function appliedPhoneModelRole(
+  prisma: Parameters<typeof appliedModelRole>[0],
+  scope: Scope,
+  requested?: SettingsScope,
+) {
+  const phone = await appliedModelRole(prisma, scope, "phone", requested);
+  if (phone.primary || phone.backups.length) return { ...phone, inherited: false };
+  return { ...(await appliedModelRole(prisma, scope, "computer", requested)), inherited: true };
+}
+
 function visibleChoices(target: ModelRoleTarget) {
   // Keep account settings intact for other organizations. Managed choices have no personal key.
   return { OR: [{ credentialId: null }, { credential: personalModelIn(target) }] };

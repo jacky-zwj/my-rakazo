@@ -62,7 +62,7 @@ const appName = z.string().trim().min(1).max(128);
 export const phoneNavigationApps = z
   .array(z.strictObject({ name: appName, packageName, textInput: z.literal(true).optional() }))
   .min(1)
-  .max(12)
+  .max(16)
   .refine(
     (apps) =>
       new Set(apps.map(({ name }) => name)).size === apps.length &&

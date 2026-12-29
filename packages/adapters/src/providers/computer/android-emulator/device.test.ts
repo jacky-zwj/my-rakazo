@@ -345,9 +345,9 @@ it("accepts manual input once from the current handoff frame", async () => {
   );
   const third = await read(true);
   setup.changePixels();
-  await expect(handle({ ...apply, frameId: third.frameId! }, signal, connection)).resolves.toEqual(
-    stale,
-  );
+  await expect(handle({ ...apply, frameId: third.frameId! }, signal, connection)).resolves.toEqual({
+    status: "applied",
+  });
   const fourth = await read(true);
   await handle({ ...manual, operation: "release" }, signal, connection);
   await expect(handle({ ...apply, frameId: fourth.frameId! }, signal, connection)).resolves.toEqual(
@@ -356,7 +356,10 @@ it("accepts manual input once from the current handoff frame", async () => {
       reason: "not_authorized",
     },
   );
-  expect(setup.writes).toEqual([["-t", "11", "shell", "input", "tap", "0", "0"]]);
+  expect(setup.writes).toEqual([
+    ["-t", "11", "shell", "input", "tap", "0", "0"],
+    ["-t", "11", "shell", "input", "tap", "0", "0"],
+  ]);
 });
 
 it("drains issued input before acknowledging manual control and fences off earlier observations", async () => {
@@ -452,16 +455,17 @@ it("drains issued input before acknowledging manual control and fences off earli
   expect(setup.writes).toHaveLength(2);
 });
 
-it("refuses a tap when pixels changed but still permits the Home control", async () => {
+it("still taps when the same app's pixels moved, as a live map does", async () => {
   const setup = fixture();
   const { frameId } = await setup.device.observe(signal);
   setup.changePixels();
 
   expect(await setup.device.act(frameId, { kind: "tap", point: { x: 20, y: 20 } }, signal)).toEqual(
-    { status: "not_applied", reason: "stale_frame" },
+    {
+      status: "applied",
+    },
   );
-  expect(await setup.device.act(frameId, { kind: "home" }, signal)).toEqual({ status: "applied" });
-  expect(setup.writes).toEqual([["-t", "11", "shell", "input", "keyevent", "KEYCODE_HOME"]]);
+  expect(setup.writes).toEqual([["-t", "11", "shell", "input", "tap", "0", "0"]]);
 });
 
 it.each(["changeApp", "reconnect"] as const)("invalidates a frame after %s", async (change) => {

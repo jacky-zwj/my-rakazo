@@ -46,6 +46,7 @@ import type { RunExecutorServices, RunHold } from "../lifecycle/run-attempt.js";
 import { bindRunShutdown } from "../lifecycle/run-attempt.js";
 import { completeRun } from "../lifecycle/run-complete.js";
 import { failRun, handoffEndedTurn, requeueRunAfterDatabaseOutage } from "../lifecycle/run-fail.js";
+import { phoneTurnEvents } from "../phone/phone-turn.js";
 import { searchRunTools } from "../tools/run-tool-search.js";
 import {
   COMPUTER_TOOL_NAMES,
@@ -136,15 +137,19 @@ export async function runModelTurn(
       )
       .catch((error: unknown) => getLogger().warn("run.prompt_version_failed", { error }))
       .finally(() => timing.mark("prompt_version_ready"));
-    const request = modelTurnRequest(services, hold, turn);
-    request.routineScript = await prepareRoutineScript(ctx, request, turn.prompt.basePrompt);
-    request.recordCodeMode = codeModeRecorder(deps.prisma, ctx.run, workerId, fence);
-    request.onResponseStage = timing.mark;
-    timing.mark("context_ready");
-    const runtimeEvents = deps.runtime.run(request, {
-      ...context,
-      signal: AbortSignal.any([context.signal, ctx.runtimeAbortController.signal]),
-    });
+    const runtimeEvents = turn.directPhone
+      ? phoneTurnEvents(ctx)
+      : await (async () => {
+          const request = modelTurnRequest(services, hold, turn);
+          request.routineScript = await prepareRoutineScript(ctx, request, turn.prompt.basePrompt);
+          request.recordCodeMode = codeModeRecorder(deps.prisma, ctx.run, workerId, fence);
+          request.onResponseStage = timing.mark;
+          timing.mark("context_ready");
+          return deps.runtime.run(request, {
+            ...context,
+            signal: AbortSignal.any([context.signal, ctx.runtimeAbortController.signal]),
+          });
+        })();
     const consumed = await consumeRunEvents(ctx, runtimeEvents);
     timing.mark("runtime_done");
     if (consumed) return;

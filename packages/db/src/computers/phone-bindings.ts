@@ -5,7 +5,7 @@ import { ClientError } from "@rakazo/core";
 import { stableJsonValue } from "@rakazo/core/node/approval-effect-key";
 import type { PrismaClient } from "../database/client.js";
 import { Prisma } from "../database/client.js";
-import { appliedModelRole } from "../models/model-roles.js";
+import { appliedPhoneModelRole } from "../models/model-roles.js";
 import { lockOwner } from "../spaces/name-claims.js";
 import { phoneHasManualControl } from "./phone-control-leases.js";
 
@@ -33,7 +33,7 @@ export async function configurePhoneBinding(
         },
         select: { id: true },
       }),
-      appliedModelRole(tx, bot, "computer"),
+      appliedPhoneModelRole(tx, bot),
     ]);
     if (!device) throw new ClientError("FORBIDDEN", "The bot owner must own the emulator pairing");
     if (
@@ -42,7 +42,7 @@ export async function configurePhoneBinding(
           choice?.modelId === setting.modelId && modelRoleConnectionId(choice) === credentialId,
       )
     )
-      throw new ClientError("BAD_REQUEST", "Select this connected model for the Computer role");
+      throw new ClientError("BAD_REQUEST", "Select this connected model for the phone");
     const existing = await tx.phoneBinding.findUnique({ where: { botId } });
     if (
       existing?.spaceId === bot.spaceId &&

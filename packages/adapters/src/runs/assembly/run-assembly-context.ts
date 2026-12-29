@@ -10,6 +10,7 @@ import {
   redactSecrets,
   renderBotDirectory,
 } from "@rakazo/core";
+import { readMessageBlocks } from "@rakazo/db";
 import { bestEffort } from "@rakazo/logging";
 import { loadBotGroupDirectory } from "../../bots/group-handoff.js";
 import { parsePlaybook } from "../../bots/teaching-session.js";
@@ -222,8 +223,17 @@ export async function createRunContext(
     privateMemberUserId,
     // Ordinary call review sees the same permitted expansion as the model.
     // Trust loaders continue to use the owner's original words.
-    task:
-      parts.turnContext.routinePrompt === undefined
+    task: parts.capabilities.directPhone
+      ? {
+          ...task,
+          prompt: (parts.records.sourceMessage
+            ? readMessageBlocks(parts.records.sourceMessage).blocks
+            : []
+          )
+            .flatMap((block) => (block.kind === "text" ? [block.text] : []))
+            .join("\n\n"),
+        }
+      : parts.turnContext.routinePrompt === undefined
         ? task
         : { ...task, prompt: parts.turnContext.routinePrompt },
     context,
@@ -271,6 +281,7 @@ export async function createRunContext(
     },
     tools: {
       phoneNavigation: parts.capabilities.phoneNavigation,
+      directPhone: parts.capabilities.directPhone,
       offered: tools,
       builtins: strategicBuiltins,
       connector: connectorTools,

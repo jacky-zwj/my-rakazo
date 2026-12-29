@@ -173,109 +173,41 @@ it.skipIf(!serial && !avd)(
       return userDeviceListSchema.parse(await response.json()).emulators;
     }
 
-    const primary = await startModelEmulator({
-      modelId: "fixture-chat",
-      steps: [
-        {
-          expect(request) {
-            expect(request.tools?.map(({ function: tool }) => tool.name)).toContain(
-              PHONE_NAVIGATION_TOOL,
-            );
-          },
-          response: {
-            type: "tool",
-            id: "navigate-phone",
-            name: PHONE_NAVIGATION_TOOL,
-            arguments: {
-              apps: ["Settings"],
-              scroll: { direction: "down", count: 2 },
-              return_home: true,
-            },
-          },
-        },
-        {
-          expect(request) {
-            const message = request.messages.findLast(({ role }) => role === "tool");
-            expect(JSON.stringify(message?.content)).toContain("returnedHome");
-          },
-          response: {
-            type: "text",
-            text: "I scrolled in Settings and returned to the home screen.",
-          },
-        },
-        ...(testText
-          ? ([
-              {
-                expect(request) {
-                  const tool = request.tools?.find(
-                    ({ function: tool }) => tool.name === PHONE_NAVIGATION_TOOL,
-                  );
-                  expect(tool?.function.parameters).toHaveProperty("properties.replace_text");
-                },
-                response: {
-                  type: "tool" as const,
-                  id: "replace-phone-text",
-                  name: PHONE_NAVIGATION_TOOL,
-                  arguments: { apps: ["Text fixture"], replace_text: sample },
-                },
-              },
-              {
-                expect(request) {
-                  const message = request.messages.findLast(({ role }) => role === "tool");
-                  expect(JSON.stringify(message?.content)).toContain("textVerified");
-                },
-                response: { type: "text" as const, text: "The replacement was verified." },
-              },
-              {
-                expect(request) {
-                  expect(JSON.stringify(request.messages)).toContain("北京天坛公园");
-                },
-                response: {
-                  type: "tool" as const,
-                  id: "replace-limited-phone-text",
-                  name: PHONE_NAVIGATION_TOOL,
-                  arguments: {
-                    apps: ["Text fixture"],
-                    replace_text: "北京天坛公园",
-                    return_home: true,
-                  },
-                },
-              },
-              {
-                expect(request) {
-                  const message = request.messages.findLast(({ role }) => role === "tool");
-                  expect(JSON.stringify(message?.content)).toContain("uncertain");
-                },
-                response: { type: "text" as const, text: "The result is uncertain." },
-              },
-            ] satisfies ModelEmulatorStep[])
-          : []),
-      ],
-    });
+    const primary = await startModelEmulator({ modelId: "fixture-chat", steps: [] });
     onTestFinished(primary.close);
+    const navigationGoal =
+      "Open system settings on the test phone, scroll down twice, then return home.";
+    const navigationSummary = "I scrolled in Settings and returned to the home screen.";
+    const textSummary = "I entered the requested text in the fixture.";
+    const phoneStep = (action: string, expected: string): ModelEmulatorStep => ({
+      expect(request) {
+        const content = JSON.stringify(request.messages);
+        expect(content).toContain("image/png");
+        expect(content).toContain(expected);
+      },
+      response: { type: "text", text: action },
+    });
+    const finish = (summary: string) => `finish(message=${JSON.stringify(summary)})`;
+    const swipe = 'do(action="Swipe", start=[500,750], end=[500,250])';
+    const typeText = (text: string) => `do(action="Type", text=${JSON.stringify(text)})`;
     const phoneModel = await startModelEmulator({
       modelId: "fixture-phone",
       stream: false,
       steps: [
-        {
-          expect(request) {
-            const content = JSON.stringify(request.messages);
-            expect(content.includes("image/png") && content.includes(launcher)).toBe(true);
-          },
-          response: { type: "text", text: 'do(action="Launch", app="Settings")' },
-        },
+        phoneStep('do(action="Launch", app="Settings")', navigationGoal),
+        phoneStep(swipe, "com.android.settings"),
+        phoneStep(swipe, "com.android.settings"),
+        phoneStep('do(action="Home")', "com.android.settings"),
+        phoneStep(finish(navigationSummary), launcher),
+        phoneStep(finish(navigationSummary), navigationSummary),
         ...(testText
-          ? ([
-              {
-                expect(request) {
-                  expect(JSON.stringify(request.messages)).toContain("Text fixture");
-                },
-                response: {
-                  type: "text" as const,
-                  text: 'do(action="Launch", app="Text fixture")',
-                },
-              },
-            ] satisfies ModelEmulatorStep[])
+          ? [
+              phoneStep('do(action="Launch", app="Text fixture")', "Text fixture"),
+              phoneStep(typeText(sample), "北京天坛"),
+              phoneStep(finish(textSummary), fixturePackage),
+              phoneStep(finish(textSummary), textSummary),
+              phoneStep(typeText("北京天坛公园"), "北京天坛公园"),
+            ]
           : []),
       ],
     });
@@ -379,7 +311,7 @@ it.skipIf(!serial && !avd)(
     await rpc("autoReview/set", { mode: "ask" });
     const { runId } = await rpc("threads/send", {
       botId: bot.id,
-      text: "Open system settings on the test phone, scroll down twice, then return home.",
+      text: navigationGoal,
       clientNonce: "android-journey",
     });
     if (!runId) throw new Error("The emulator task did not start");
@@ -397,7 +329,7 @@ it.skipIf(!serial && !avd)(
       expect.arrayContaining([
         expect.objectContaining({
           kind: "ask",
-          detail: expect.stringContaining("Scroll: Down ×2"),
+          detail: expect.stringContaining(navigationGoal),
           approvalEffectId: expect.any(String),
         }),
       ]),
@@ -417,9 +349,7 @@ it.skipIf(!serial && !avd)(
         status: "completed",
         result: {
           status: "completed",
-          visited: ["Settings"],
-          scrolled: 2,
-          returnedHome: true,
+          summary: navigationSummary,
           applied: 4,
         },
       },
@@ -455,7 +385,7 @@ it.skipIf(!serial && !avd)(
           expect.arrayContaining([
             expect.objectContaining({
               kind: "ask",
-              text: expect.stringContaining("Replace text"),
+              text: expect.stringContaining("Run the requested task on the phone"),
               detail: expect.stringContaining(text),
             }),
           ]),
@@ -478,9 +408,7 @@ it.skipIf(!serial && !avd)(
         status: "completed",
         result: {
           status: "completed",
-          visited: ["Text fixture"],
-          textVerified: true,
-          returnedHome: false,
+          summary: textSummary,
           applied: 2,
         },
       });
@@ -499,7 +427,7 @@ it.skipIf(!serial && !avd)(
       );
       expect(await replaceFromChat("北京天坛公园", "android-journey-limited", true)).toEqual({
         status: "completed",
-        result: { status: "uncertain", visited: ["Text fixture"], textVerified: false, applied: 0 },
+        result: { status: "uncertain", action: "replaceText", applied: 0 },
       });
       expect(androidForegroundApp(adb(serial, "shell", "dumpsys", "activity", "activities"))).toBe(
         fixturePackage,

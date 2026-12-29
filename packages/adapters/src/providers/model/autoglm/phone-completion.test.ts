@@ -1,6 +1,7 @@
 import type { AgentRunModel, AgentUsage, PhoneObservation } from "@rakazo/adapter-kit";
 import { expect, it } from "vitest";
 import { requestAutoGlmPhoneDecision } from "./phone-completion.js";
+import type { PhoneDecisionFormatError } from "./phone-decision-error.js";
 
 const model: AgentRunModel = {
   provider: "openai-compatible",
@@ -92,4 +93,27 @@ it("returns a safe account error when the provider rejects credentials", async (
       async () => new Response("unauthorized: fixture-only", { status: 401 }),
     ),
   ).rejects.toThrow("The phone model connection was rejected");
+});
+
+it("reports truncated decisions and uses more of the configured output budget on repair", async () => {
+  const call = (retryTruncatedOutput?: true) =>
+    requestAutoGlmPhoneDecision(
+      model,
+      { ...task, retryTruncatedOutput },
+      { signal },
+      async (_url, init) => {
+        expect(JSON.parse(String(init?.body)).max_tokens).toBe(retryTruncatedOutput ? 4096 : 2048);
+        return Response.json({
+          choices: [
+            retryTruncatedOutput
+              ? { finish_reason: "stop", message: { content: 'do(action="Home")' } }
+              : { finish_reason: "length", message: { content: 'do(action="Home")' } },
+          ],
+        });
+      },
+    );
+  await expect(call()).rejects.toEqual(
+    expect.objectContaining<Partial<PhoneDecisionFormatError>>({ truncated: true }),
+  );
+  await expect(call(true)).resolves.toEqual({ kind: "home" });
 });

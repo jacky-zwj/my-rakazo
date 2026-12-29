@@ -4556,6 +4556,11 @@ msgstr "컴퓨터 사용"
 msgid "Computer-use model"
 msgstr "컴퓨터 사용 모델"
 
+#: apps/mobile/app/(settings)/models.tsx
+#: apps/web/src/pages/model-settings/ModelSettingsOverlay.tsx
+msgid "Phone model"
+msgstr "휴대폰 조작 모델"
+
 #: apps/mobile/app/(settings)/_layout.tsx
 #: apps/mobile/app/(settings)/account.tsx
 #: apps/web/src/pages/settings/settings-nav.ts

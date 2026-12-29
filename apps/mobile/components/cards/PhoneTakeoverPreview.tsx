@@ -31,7 +31,7 @@ const styles = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center", columnGap: 8, flexWrap: "wrap" },
 });
 
-export function PhoneTakeoverPreview({
+export default function PhoneTakeoverPreview({
   input,
 }: {
   input: Omit<PhoneTakeoverPreviewInput, "interactive">;

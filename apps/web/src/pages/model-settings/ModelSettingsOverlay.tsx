@@ -517,6 +517,23 @@ export function ModelSettingsOverlay({
             />
           ) : null}
           {!firstConnection && promoteComputerModel ? computerModelSection : null}
+          {!firstConnection && (
+            <ModelRoleSettings
+              userId={me.userId}
+              spaceId={me.spaceId}
+              scope={scope}
+              credentials={credentials}
+              modelRole="phone"
+              title={t`Phone model`}
+              defaultLabel={t`Choose a model`}
+              providers={providers}
+              providerLabel={providerLabel}
+              onConnect={(next, intent) => openConnection(next, intent, null, "phone")}
+              onManage={(_id, credentialId) => openProvider(credentialId)}
+              onManageModel={(choice) => openModel(choice.credentialId, choice.modelId, null)}
+              panel={connectionAt === "phone" ? panelFor(true) : null}
+            />
+          )}
           {scope === "space" || firstConnection ? null : (
             <ProvidersSection
               credentials={credentials}

@@ -8,7 +8,7 @@ import type {
 } from "@rakazo/adapter-kit";
 import { TransientModelError } from "@rakazo/adapter-kit";
 import { abortableDelay, retry } from "@rakazo/core";
-import { PHONE_STEP_LIMIT } from "./phone-navigation-checkpoint.js";
+import { PHONE_NAVIGATION_STEP_LIMIT } from "./phone-navigation-checkpoint.js";
 
 const MAX_REVISITS = 3;
 const RECENT_STEPS = 6;
@@ -29,25 +29,29 @@ interface PhoneLoopRequest {
   /** The caller owns the per-action permission check, device lease and durable effect record. */
   device: PhoneDevice;
   signal: AbortSignal;
+  stepLimit?: number;
   decide(
     observation: PhoneObservation,
     progress: readonly AppliedAction[],
     signal: AbortSignal,
   ): Promise<PhoneDecision>;
   verifyCompletion(observation: PhoneObservation, signal: AbortSignal): boolean | Promise<boolean>;
+  retryDecisionError?(error: unknown): boolean;
 }
 
 export async function runPhoneLoop({
   device,
   decide,
   verifyCompletion,
+  retryDecisionError,
   signal,
+  stepLimit = PHONE_NAVIGATION_STEP_LIMIT,
 }: PhoneLoopRequest): Promise<PhoneLoopResult> {
   let applied = 0;
   const progress: AppliedAction[] = [];
   const recent: string[] = [];
 
-  for (let step = 0; step < PHONE_STEP_LIMIT; step++) {
+  for (let step = 0; step < stepLimit; step++) {
     const { observed, decision } = await retry(
       async () => {
         signal.throwIfAborted();
@@ -59,10 +63,11 @@ export async function runPhoneLoop({
         attempts: 3,
         signal,
         retryable: (error) =>
-          error instanceof TransientModelError &&
-          (!("retryAfterMs" in error) ||
-            typeof error.retryAfterMs !== "number" ||
-            error.retryAfterMs <= MAX_MODEL_RETRY_WAIT_MS),
+          retryDecisionError?.(error) === true ||
+          (error instanceof TransientModelError &&
+            (!("retryAfterMs" in error) ||
+              typeof error.retryAfterMs !== "number" ||
+              error.retryAfterMs <= MAX_MODEL_RETRY_WAIT_MS)),
       },
     );
     signal.throwIfAborted();

@@ -1,9 +1,16 @@
 import type { AgentRunModel } from "@rakazo/adapter-kit";
-import { modelRoleConnectionId, PAIRED_DEVICE_KIND, phoneNavigationApps } from "@rakazo/contracts";
-import { appliedModelRole } from "@rakazo/db";
+import {
+  modelRoleChoiceKey,
+  modelRoleConnectionId,
+  PAIRED_DEVICE_KIND,
+  phoneNavigationApps,
+} from "@rakazo/contracts";
+import { isCallClientNonce } from "@rakazo/core";
+import { appliedPhoneModelRole } from "@rakazo/db";
+import { resolvePhoneModelChoice } from "../../providers/model/autoglm/phone-binding-model.js";
+import type { CatalogReads } from "../../runtime/pi/models/pi-live-catalog.js";
 import type { RunRecords } from "../assembly/run-assembly-records.js";
 import type { RunHold } from "../lifecycle/run-attempt.js";
-import { PHONE_NAVIGATION_TOOL } from "./phone-navigation.tool-definition.js";
 
 export function activePhoneBinding(scope: { botId: string; userId: string; spaceId: string }) {
   return {
@@ -18,15 +25,6 @@ export function activePhoneBinding(scope: { botId: string; userId: string; space
 export async function loadPhoneRunBinding(
   { deps, run, takeover }: Pick<RunHold, "deps" | "run" | "takeover">,
   records: Pick<RunRecords, "bot" | "sourceMessage" | "conversationThread" | "privateMemberUserId">,
-  {
-    ownerStartedRun,
-    voiceCall,
-    disabledBuiltinTools,
-  }: {
-    ownerStartedRun: boolean;
-    voiceCall: boolean;
-    disabledBuiltinTools: ReadonlySet<string>;
-  },
   resolve: (
     provider: string,
     id: string,
@@ -35,17 +33,14 @@ export async function loadPhoneRunBinding(
   ) => Promise<AgentRunModel>,
 ) {
   if (
-    !deps.userDevices?.phoneDevice ||
     run.trigger !== "user" ||
     records.sourceMessage?.role !== "user" ||
     run.userId !== records.bot.userId ||
-    !ownerStartedRun ||
-    voiceCall ||
+    isCallClientNonce(records.sourceMessage.clientNonce) ||
     takeover.heldForTakeover ||
     records.conversationThread.groupId ||
     records.conversationThread.externalConversationId ||
-    records.privateMemberUserId ||
-    disabledBuiltinTools.has(PHONE_NAVIGATION_TOOL)
+    records.privateMemberUserId
   )
     return;
   const { prisma } = deps;
@@ -62,21 +57,36 @@ export async function loadPhoneRunBinding(
   });
   if (!binding) return;
   const apps = phoneNavigationApps.safeParse(binding.apps);
-  if (!apps.success) return;
-  const { primary, backups } = await appliedModelRole(prisma, run, "computer");
-  const choice = [primary, ...backups].find(
-    (option) =>
-      option?.modelId === binding.modelId && modelRoleConnectionId(option) === binding.credentialId,
+  const { primary, backups, inherited } = await appliedPhoneModelRole(prisma, run);
+  const selected = [primary, ...backups].flatMap((option) =>
+    option &&
+    (!inherited ||
+      (option.modelId === binding.modelId &&
+        modelRoleConnectionId(option) === binding.credentialId))
+      ? [option]
+      : [],
   );
-  if (!choice) return;
+  const reads: CatalogReads = new Map();
+  const choices = apps.success
+    ? (
+        await Promise.all(
+          selected.map((option) =>
+            resolvePhoneModelChoice(prisma, deps.secretStore, run, option, reads),
+          ),
+        )
+      ).flatMap((model) => (model ? [model.choice] : []))
+    : [];
   return {
     ...binding,
-    apps: apps.data,
-    resolveModel: () =>
+    apps: apps.data ?? [],
+    choices,
+    modelKeys: JSON.stringify(selected.map(modelRoleChoiceKey)),
+    choice: choices[0],
+    resolveModel: (choice: (typeof choices)[number]) =>
       resolve(
         choice.provider,
-        binding.modelId,
-        binding.credentialId,
+        choice.modelId,
+        choice.credentialId,
         choice.thinkingLevel ?? undefined,
       ),
   };

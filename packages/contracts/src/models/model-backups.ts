@@ -392,6 +392,25 @@ export function filterRoleConnectProviders<T extends { id: string; auth?: string
   return providers.filter((provider) => provider.auth !== "cli" && !cliProviders.has(provider.id));
 }
 
+export function phoneModelOptions(
+  catalog: readonly ModelCatalogEntry[],
+  credentials: readonly ModelCredential[],
+) {
+  const compatible = OPENAI_COMPATIBLE_PROVIDER_ID;
+  return connectedBackupOptions(
+    catalog.filter((entry) => entry.provider === compatible && !entry.creditOfferingId),
+    credentials.filter(
+      (credential) =>
+        credential.provider === compatible &&
+        credential.hasKey &&
+        !credential.zeroDataRetention &&
+        (!credential.apiProtocol || credential.apiProtocol === "chat-completions"),
+    ),
+    true,
+    false,
+  );
+}
+
 /** Whether moving a role row to `target` keeps any CLI choice in the primary (index 0) slot. */
 export function canMoveModelRoleRow<T>(
   rows: readonly T[],

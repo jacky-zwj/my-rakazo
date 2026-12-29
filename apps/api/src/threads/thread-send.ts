@@ -2,7 +2,12 @@ import { ORPCError } from "@orpc/server";
 import type { CodexLiveCatalog } from "@rakazo/adapters";
 import { isStopMessage, nativeCalendarDeviceDigest } from "@rakazo/adapters";
 import type { Actor } from "@rakazo/contracts";
-import { AttachmentValidationError, ClientError, MODEL_REQUIRED_SEND_ERROR } from "@rakazo/core";
+import {
+  AttachmentValidationError,
+  ClientError,
+  isCallClientNonce,
+  MODEL_REQUIRED_SEND_ERROR,
+} from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
 import { finishQueryTiming, loadMessageAuthor, withQueryTiming, withReadCache } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
@@ -22,6 +27,7 @@ import {
 export type UserSendInput = Parameters<typeof sendThreadMessage>[3] & {
   botId?: string;
   groupId?: string;
+  sideThreadId?: string;
   nativeCalendarDeviceKey?: string;
   expectedThreadId?: string;
 };
@@ -64,7 +70,17 @@ export async function sendAsUser(
               ])
             : [undefined, []];
         const botIds = sendTargetBotIds(target, input, replied, people);
-        noModel = botIds.length > 0 && !(await botsRunOwnModels(deps, actor, botIds));
+        const phoneBinding =
+          target.kind === "bot" &&
+          !input.sideThreadId &&
+          target.bot.userId === actor.userId &&
+          !isCallClientNonce(input.clientNonce) &&
+          (await deps.prisma.phoneBinding.findFirst({
+            where: { botId: target.botId, spaceId: actor.spaceId, userId: actor.userId },
+            select: { id: true },
+          }));
+        noModel =
+          !phoneBinding && botIds.length > 0 && !(await botsRunOwnModels(deps, actor, botIds));
       }
       if (noModel && !isStopMessage(input)) {
         throw new ORPCError("BAD_REQUEST", { message: MODEL_REQUIRED_SEND_ERROR });

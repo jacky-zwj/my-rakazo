@@ -342,6 +342,7 @@ export interface RunSource {
 
 export interface RunTools {
   phoneNavigation?: Awaited<ReturnType<typeof loadPhoneRunBinding>>;
+  directPhone?: boolean;
   offered: ConnectorTool[];
   builtins: ConnectorTool[];
   connector: Map<string, ConnectorTool>;

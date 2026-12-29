@@ -22,6 +22,14 @@ describe("AutoGLM phone actions", () => {
     });
   });
 
+  it("accepts literal line breaks in a single finish summary", () => {
+    const summary = "首条方案\n\n**地铁 2 号线**\n- 56 分钟";
+    expect(parseAutoGlmPhoneAction(`已看见结果。\nfinish(message="${summary}")`)).toEqual({
+      kind: "proposeCompletion",
+      summary,
+    });
+  });
+
   it("returns a human intervention request without a device action", () => {
     expect(parseAutoGlmPhoneAction('do(action="Take_over", message="请登录")')).toEqual({
       kind: "requestTakeover",
@@ -42,10 +50,25 @@ describe("AutoGLM phone actions", () => {
     });
   });
 
+  it("reads the one answer separately from action examples in the reasoning", () => {
+    expect(
+      parseAutoGlmPhoneAction(
+        '考虑 do(action="Home")。\n<answer>do(action="Launch", app="Settings")</answer>',
+      ),
+    ).toEqual({ kind: "launchApp", app: "Settings" });
+  });
+
   it("reads the app to launch from either argument name the model uses", () => {
     expect(parseAutoGlmPhoneAction('do(action="Launch", app_name="bilibili")')).toEqual({
       kind: "launchApp",
       app: "bilibili",
+    });
+  });
+
+  it("reads a complete app name from the provider's nested launch form", () => {
+    expect(parseAutoGlmPhoneAction('应启动应用。\ndo(action="Launch(app="测试应用")')).toEqual({
+      kind: "launchApp",
+      app: "测试应用",
     });
   });
 
@@ -63,6 +86,10 @@ describe("AutoGLM phone actions", () => {
     'do(action="Tap", element=[20, 20], extra="something")',
     'do(action="Tap", element=[20, 20], message="")',
     'do(action="Type", text="partial',
+    'do(action="Type", text="第一行\n第二行")',
+    'do(action="Launch(app="测试应用)',
+    'do(action="Launch(app="测试应用")\ndo(action="Home")',
+    'do(action="Tap(element=[500,500])',
     'do(action="Tap", element=[20, 20])\ndo(action="Back")',
     '<answer>do(action="Back")</answer><answer>do(action="Home")</answer>',
     'do(action="Call_API", instruction="some API")',

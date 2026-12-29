@@ -4556,6 +4556,11 @@ msgstr "Utilisation de l’ordinateur"
 msgid "Computer-use model"
 msgstr "Modèle pour utiliser l’ordinateur"
 
+#: apps/mobile/app/(settings)/models.tsx
+#: apps/web/src/pages/model-settings/ModelSettingsOverlay.tsx
+msgid "Phone model"
+msgstr "Modèle pour le téléphone"
+
 #: apps/mobile/app/(settings)/_layout.tsx
 #: apps/mobile/app/(settings)/account.tsx
 #: apps/web/src/pages/settings/settings-nav.ts

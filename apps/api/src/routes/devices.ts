@@ -36,10 +36,7 @@ export function devicesRoutes(ctx: RouterContext) {
     if (!catalog)
       throw new EmulatorSetupRefusal("CONFLICT", "Connect a gateway configured for in-app binding");
     if (!model || model.key !== input.modelKey) {
-      throw new EmulatorSetupRefusal(
-        "CONFLICT",
-        "The Computer model changed. Open the binding again",
-      );
+      throw new EmulatorSetupRefusal("CONFLICT", "The phone model changed. Open the binding again");
     }
     return { catalog, model };
   }

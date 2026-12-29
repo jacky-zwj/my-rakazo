@@ -1,4 +1,4 @@
-import { withReadCache } from "@rakazo/db";
+import { saveRunTurnCheckpoint, withReadCache } from "@rakazo/db";
 import { bestEffort, getLogger } from "@rakazo/logging";
 import { resolveRunMediaSources } from "../../media/media-sources.js";
 import { hostedMediaWithinAllowance } from "../../media/media-usage.js";
@@ -6,7 +6,12 @@ import { isMeetingChat, recentChatMeetings } from "../../meetings/meeting-chat.j
 import { recentMeetingContext } from "../../meetings/meeting-chat.prompt.js";
 import { READ_MEETING_TRANSCRIPT } from "../../meetings/meeting-chat.tool-definition.js";
 import type { RunExecutorServices, RunHold } from "../lifecycle/run-attempt.js";
-import { mayOpenModelStream, requeueComputerRun } from "../lifecycle/run-lifecycle.js";
+import {
+  failRunBeforeTurn,
+  mayOpenModelStream,
+  requeueComputerRun,
+} from "../lifecycle/run-lifecycle.js";
+import { loadPhoneRunBinding } from "../phone/phone-run-binding.js";
 import { takeoverCheckpointOf } from "../turn/takeover-resume.js";
 import type { AssemblyTiming } from "./assembly-timing.js";
 import { assemblyTiming } from "./assembly-timing.js";
@@ -49,6 +54,33 @@ async function assemble(services: RunExecutorServices, hold: RunHold, timing: As
   const saved = await loadSavedTurn(services, hold);
   timing.stage("records");
   const records = await loadRunRecords(services, hold, { saved, timing });
+  if (saved.checkpointLoadError) throw saved.checkpointLoadError;
+  const phoneNavigation = await loadPhoneRunBinding(hold, records, saved.resolveCheckpointModel);
+  const directPhone =
+    !saved.storedTurnCheckpoint && Boolean(phoneNavigation || saved.phoneBindingId);
+  if (directPhone) {
+    const { deps, run, attempt, workerId, fence } = hold;
+    if (
+      !phoneNavigation?.choice ||
+      !deps.userDevices?.phoneDevice ||
+      (saved.phoneBindingId && saved.phoneBindingId !== phoneNavigation.id) ||
+      (saved.phoneModelKeys && saved.phoneModelKeys !== phoneNavigation.modelKeys)
+    ) {
+      await failRunBeforeTurn(
+        deps,
+        run,
+        records.bot.name,
+        { attemptId: attempt.id, workerId, fence },
+        "The phone binding or its model changed or is unavailable. Check the phone model settings and send a new request.",
+      );
+      return;
+    }
+    if (!saved.phoneModelKeys)
+      await saveRunTurnCheckpoint(deps.prisma, run, workerId, fence, {
+        phoneBindingId: phoneNavigation.id,
+        phoneModelKeys: phoneNavigation.modelKeys,
+      });
+  }
   // These reads depend only on the authorized records. Start them alongside
   // connector setup. Observe early failures even if setup stops before the join.
   const meetingChat = isMeetingChat(hold.run, records.thread, records.sourceMessage);
@@ -84,7 +116,7 @@ async function assemble(services: RunExecutorServices, hold: RunHold, timing: As
   // Model setup only needs records and run.started; start it before awaiting history so
   // model checks overlap with history loading and decryption.
   const modelPromise = timing.measure("model_start", () =>
-    startTurnModel(hold, { saved, records }),
+    startTurnModel(hold, { saved, records, phone: directPhone ? phoneNavigation : undefined }),
   );
   void bestEffort(
     "start turn model",
@@ -123,6 +155,8 @@ async function assemble(services: RunExecutorServices, hold: RunHold, timing: As
         model,
         computer,
         preloaded,
+        phoneNavigation,
+        directPhone,
       }),
     ),
     auxiliary,
@@ -194,6 +228,7 @@ async function assemble(services: RunExecutorServices, hold: RunHold, timing: As
   timing.stage("lease_check");
   if (!(await turnMayStillStart(hold, { connected }))) return;
   return {
+    directPhone,
     saved,
     records,
     connected,

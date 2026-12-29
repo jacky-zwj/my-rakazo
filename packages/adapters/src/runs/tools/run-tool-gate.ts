@@ -321,7 +321,12 @@ export async function gateToolCall(
     unidentifiedAction && resolvedRules.decision === "allow"
       ? { ...resolvedRules, decision: "ask" as const }
       : resolvedRules;
-  const reviewable = mode === "auto" && !mandatoryInAnyRun;
+  // A direct phone task is already the owner's request. Auto mode can ask the owner,
+  // but must never send the instruction to a separate review model.
+  const reviewable =
+    mode === "auto" &&
+    !mandatoryInAnyRun &&
+    !(name === PHONE_NAVIGATION_TOOL && ctx.tools.directPhone);
   const injectedReview = reviewable ? deps.autoReview : undefined;
   const reviewSettings = !reviewable || injectedReview ? null : await ctx.trust.loadApprovalModel();
   const memberChecker = reviewSettings?.primarySource === "member";
@@ -820,6 +825,12 @@ function requestApproval(ctx: RunContext, call: ToolCall, card: ApprovalCardOpti
 async function showApprovalCard(ctx: RunContext, call: ToolCall, card: ApprovalCardOptions) {
   const { deps, run, runId, bot, thread } = ctx;
   const { name, args, executionId, applied } = call;
+  const cardArgs =
+    name === PHONE_NAVIGATION_TOOL && ctx.tools.directPhone
+      ? { instruction: ctx.task.prompt }
+      : name === "update_bot" && "previousInstructions" in args
+        ? { ...args, botId: bot.id }
+        : args;
   if (!(await renewRunLease(deps, runId, ctx.workerId, ctx.fence))) {
     // Another worker owns the run now; exit without leaving a local pause card.
     return pauseForApproval(ctx);
@@ -848,18 +859,12 @@ async function showApprovalCard(ctx: RunContext, call: ToolCall, card: ApprovalC
       });
     },
     blocks: [
-      buildApprovalAskBlock(
-        applied!.effect.id,
-        name,
-        name === "update_bot" && "previousInstructions" in args ? { ...args, botId: bot.id } : args,
-        ctx.secrets,
-        {
-          ...card,
-          onceOnly:
-            card.onceOnly ||
-            !(await organizationPolicyForSpace(deps.prisma, run.spaceId)).allowPermanentApprovals,
-        },
-      ),
+      buildApprovalAskBlock(applied!.effect.id, name, cardArgs, ctx.secrets, {
+        ...card,
+        onceOnly:
+          card.onceOnly ||
+          !(await organizationPolicyForSpace(deps.prisma, run.spaceId)).allowPermanentApprovals,
+      }),
     ],
   });
   // Lost the lease. Pausing without a card would strand the run.

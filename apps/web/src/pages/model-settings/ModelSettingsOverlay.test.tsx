@@ -237,7 +237,7 @@ async function confirmDisconnect(container: HTMLElement) {
   await click(answer());
 }
 
-function section(role: "main" | "approval" | "computer") {
+function section(role: "main" | "approval" | "computer" | "phone") {
   const found = document.querySelector(`[data-testid="model-role-${role}"]`);
   if (!found) throw new Error(`Missing ${role} model list`);
   return found;
@@ -699,6 +699,7 @@ it("keeps the computer-use model out of sight while the main model can see", asy
   const view = await renderSettings();
   try {
     expect(section("main").textContent).toContain("DeepSeek Chat");
+    expect(section("phone").textContent).toContain("Phone model");
     expect(view.container.querySelector('[data-testid="model-role-computer"]')).toBeNull();
     // Someone who wants screen work on another model opens More models.
     await click(

@@ -478,6 +478,14 @@ export default function Models() {
               />
             )}
             {!firstConnection && !mainSeesImages ? computerModelSection : null}
+            {!firstConnection && (
+              <ModelRoleSettings
+                {...shared}
+                modelRole="phone"
+                title={t`Phone model`}
+                defaultLabel={t`Choose a model`}
+              />
+            )}
             {/* Connections are the account's in every Space, so a Space's override lists only its models. */}
             {target.scope === "account" && !firstConnection ? (
               <ModelProviders

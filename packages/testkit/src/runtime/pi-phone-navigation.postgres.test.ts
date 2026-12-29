@@ -15,7 +15,12 @@ import {
 import type { EmulatorBindingView, PhoneGatewayCatalog } from "@rakazo/contracts";
 import { deadlineSignal, withAbort } from "@rakazo/core";
 import { deferred } from "@rakazo/core/test-async";
-import { acquireManualPhoneControl, configurePhoneBinding, runAsSystem } from "@rakazo/db";
+import {
+  acquireManualPhoneControl,
+  configurePhoneBinding,
+  readMessageBlocks,
+  runAsSystem,
+} from "@rakazo/db";
 import { describe, expect, it } from "vitest";
 import { discardBotIntroRun } from "../discard-bot-intro.js";
 import { sessionCookieHeader } from "../index.js";
@@ -29,6 +34,10 @@ const launcher = "com.test.launcher";
 const settings = "com.test.settings";
 const frame = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jFVcAAAAASUVORK5CYII=",
+  "base64",
+);
+const returnedHomeFrame = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGOQnFwPAAH0ASwHDP64AAAAAElFTkSuQmCC",
   "base64",
 );
 
@@ -101,12 +110,30 @@ describe.skipIf(!process.env.VERIFY_DATABASE || !databaseUrl)("phone navigation 
       interrupted: null,
     },
     {
+      scenario: "uses the saved phone model and switches to its backup after a bad decision",
+      corrected: false,
+      interrupted: null,
+      phoneFallback: true,
+    },
+    {
+      scenario: "continues a phone chat task beyond the previous 30-step limit",
+      corrected: false,
+      interrupted: null,
+      extraTaps: 40,
+    },
+    {
+      scenario: "keeps the successful phone result when the screenshot cannot be attached",
+      corrected: false,
+      interrupted: null,
+      screenshotUnavailable: true,
+    },
+    {
       scenario: "stops before another device write when a correction arrives",
       corrected: true,
       interrupted: null,
     },
     {
-      scenario: "resumes the same task after verifying an interrupted launch",
+      scenario: "does not repeat an interrupted launch even if the app opened",
       corrected: false,
       interrupted: "applied",
     },
@@ -116,7 +143,7 @@ describe.skipIf(!process.env.VERIFY_DATABASE || !databaseUrl)("phone navigation 
       interrupted: "uncertain",
     },
     {
-      scenario: "waits in Ask mode and recovers the approved sequence on a new worker",
+      scenario: "keeps approval and stops safely if a new worker cannot verify dispatch",
       corrected: false,
       interrupted: "applied",
       approval: "allow",
@@ -134,7 +161,7 @@ describe.skipIf(!process.env.VERIFY_DATABASE || !databaseUrl)("phone navigation 
       approval: "block",
     },
     {
-      scenario: "allows the exact navigation request through Auto review",
+      scenario: "asks the owner in Auto mode without calling the chat model",
       corrected: false,
       interrupted: null,
       approval: "auto",
@@ -177,8 +204,21 @@ describe.skipIf(!process.env.VERIFY_DATABASE || !databaseUrl)("phone navigation 
     },
   ])(
     "$scenario",
-    async ({ corrected, interrupted, approval, takeover, stopAt }) => {
+    async ({
+      corrected,
+      interrupted,
+      approval,
+      takeover,
+      stopAt,
+      phoneFallback,
+      extraTaps = 0,
+      screenshotUnavailable,
+    }) => {
       const actions: PhoneAction[] = [];
+      const taps = Array.from({ length: extraTaps }, (_, x) => ({
+        kind: "tap",
+        point: { x, y: 150 },
+      }));
       const pairedRuns: string[] = [];
       const controlCalls: { operation: string; generation: number }[] = [];
       let manuallyHeld = false;
@@ -193,72 +233,22 @@ describe.skipIf(!process.env.VERIFY_DATABASE || !databaseUrl)("phone navigation 
       const captureStarted = deferred<void>();
       const releaseCapture = deferred<void>();
       let previews = 0;
-      const uncertain = interrupted === "uncertain";
+      const uncertain = Boolean(interrupted);
       const expectsDevice = approval !== "rebind" && approval !== "block";
-      const recoverModel = !takeover && !approval && !corrected && !interrupted && !stopAt;
+      const recoverModel =
+        !takeover &&
+        !approval &&
+        !corrected &&
+        !interrupted &&
+        !stopAt &&
+        !phoneFallback &&
+        !extraTaps &&
+        !screenshotUnavailable;
+      let observations = 0;
       const stopped = corrected || approval === "block-after-launch" || takeover === "end";
-      const primary = await startModelEmulator({
-        modelId: "test-chat",
-        steps: [
-          {
-            expect(request) {
-              expect(request.tools?.map(({ function: tool }) => tool.name)).toContain("phone_task");
-            },
-            response: {
-              type: "tool",
-              id: "phone-test",
-              name: "phone_task",
-              arguments: { apps: ["Settings"], return_home: true },
-            },
-          },
-          ...(approval === "auto"
-            ? [
-                {
-                  expect(request) {
-                    expect(request.tools ?? []).toHaveLength(0);
-                    const input = JSON.stringify(request.messages);
-                    expect(input).toContain("phone_task");
-                    expect(input).toContain("Settings");
-                    expect(pairedRuns).toEqual([]);
-                  },
-                  response: {
-                    type: "text",
-                    text: '{"decision":"pass","reason":"The owner requested this navigation."}',
-                  },
-                } satisfies ModelEmulatorStep,
-              ]
-            : []),
-          ...(stopAt
-            ? []
-            : [
-                {
-                  expect(request) {
-                    const tool = request.messages.findLast(({ role }) => role === "tool");
-                    const text = JSON.stringify(tool?.content);
-                    expect(text).toContain(
-                      approval === "rebind"
-                        ? "phone binding changed"
-                        : approval === "block"
-                          ? "blocked in this space"
-                          : stopped
-                            ? "stopped"
-                            : uncertain
-                              ? "uncertain"
-                              : "returnedHome",
-                    );
-                    if (expectsDevice && !uncertain) expect(text).toContain("Settings");
-                  },
-                  response: {
-                    type: "text",
-                    text:
-                      !expectsDevice || stopped || uncertain
-                        ? "The phone task stopped."
-                        : "I opened Settings and returned to the home screen.",
-                  },
-                } satisfies ModelEmulatorStep,
-              ]),
-        ],
-      });
+      const goal = "Open Settings on the test phone and then return home.";
+      const summary = "I opened Settings and returned to the home screen.";
+      const primary = await startModelEmulator({ modelId: "test-chat", steps: [] });
       const secondary = await startModelEmulator({
         modelId: "test-phone",
         stream: false,
@@ -276,16 +266,38 @@ describe.skipIf(!process.env.VERIFY_DATABASE || !databaseUrl)("phone navigation 
                         message: "Temporary fixture failure",
                       },
                     } satisfies ModelEmulatorStep,
+                    {
+                      expect() {
+                        expect(actions).toHaveLength(0);
+                      },
+                      response: { type: "text", text: 'do(action="Launch", app="Settings"' },
+                    } satisfies ModelEmulatorStep,
                   ]
                 : []),
               {
                 expect(request) {
                   const content = JSON.stringify(request.messages);
                   expect(content).toContain("image/png");
+                  expect(content).toContain(goal);
                   expect(content).toContain(launcher);
+                  if (recoverModel)
+                    expect(content).toContain("previous response could not be read");
+                  if (phoneFallback) {
+                    expect(observations).toBe(2);
+                    expect(actions).toHaveLength(0);
+                  }
                 },
                 response: { type: "text", text: 'do(action="Launch", app="Settings")' },
               },
+              ...taps.map(({ point }) => ({
+                expect() {
+                  expect(actions).toHaveLength(point.x + 1);
+                },
+                response: {
+                  type: "text" as const,
+                  text: `do(action="Tap", element=[${point.x}, ${point.y}])`,
+                },
+              })),
               ...(takeover
                 ? [
                     {
@@ -311,9 +323,48 @@ describe.skipIf(!process.env.VERIFY_DATABASE || !databaseUrl)("phone navigation 
                     },
                   ]
                 : []),
+              ...(!stopped && !uncertain && !stopAt
+                ? ([
+                    {
+                      expect(request) {
+                        expect(JSON.stringify(request.messages)).toContain(launcher);
+                      },
+                      response: {
+                        type: "text",
+                        text: `finish(message=${JSON.stringify(summary)})`,
+                      },
+                    },
+                    {
+                      expect(request) {
+                        expect(JSON.stringify(request.messages)).toContain(summary);
+                      },
+                      response: {
+                        type: "text",
+                        text: `finish(message=${JSON.stringify(summary)})`,
+                      },
+                    },
+                  ] satisfies ModelEmulatorStep[])
+                : []),
             ]
           : [],
       });
+      const brokenPhone = phoneFallback
+        ? await startModelEmulator({
+            modelId: "test-phone-broken",
+            stream: false,
+            steps: [1, 2].map((observation) => ({
+              expect(request) {
+                expect(observations).toBe(observation);
+                expect(actions).toHaveLength(0);
+                const content = JSON.stringify(request.messages);
+                expect(content).toContain(goal);
+                if (observation === 2)
+                  expect(content).toContain("previous response could not be read");
+              },
+              response: { type: "text", text: 'do(action="Launch", app="Settings"' },
+            })),
+          })
+        : undefined;
       const dataDir = await mkdtemp(path.join(tmpdir(), "rakazo-phone-chat-"));
       let stop: (() => Promise<void>) | undefined;
       let hub: UserDeviceHub | undefined;
@@ -334,6 +385,7 @@ describe.skipIf(!process.env.VERIFY_DATABASE || !databaseUrl)("phone navigation 
           mcpAllowPrivateEndpoint: true,
           composio: new ComposioConnector({ client: new FakeComposioClient() }),
           encryptionKey: "phone-navigation-offline-test-encryption-key",
+          ...(screenshotUnavailable && { maxUploadSizeBytes: 1 }),
           userDevices: {
             connected: async () => null,
             list: async () => [],
@@ -363,14 +415,19 @@ describe.skipIf(!process.env.VERIFY_DATABASE || !databaseUrl)("phone navigation 
             },
             phoneDevice(scope) {
               expect(scope.control).not.toHaveProperty("bindingId");
+              if (extraTaps)
+                expect(Date.parse(scope.control.expiresAt) - Date.now()).toBeGreaterThan(
+                  7 * 60_000,
+                );
               pairedRuns.push(scope.control.runId);
               return {
                 async observe() {
                   expect(manuallyHeld).toBe(false);
+                  observations++;
                   return {
                     frameId: randomUUID(),
                     foregroundApp,
-                    image: frame,
+                    image: actions.at(-1)?.kind === "home" ? returnedHomeFrame : frame,
                     mimeType: "image/png",
                     width: 1,
                     height: 1,
@@ -381,12 +438,13 @@ describe.skipIf(!process.env.VERIFY_DATABASE || !databaseUrl)("phone navigation 
                   expect(manuallyHeld).toBe(false);
                   actions.push(action);
                   if (action.kind === "launchApp" && (interrupted || stopAt === "launch")) {
-                    if (!uncertain) foregroundApp = settings;
+                    if (interrupted === "applied") foregroundApp = settings;
                     launched.resolve();
                     await releaseLaunch.promise;
                     return { status: "unknown" };
                   }
-                  foregroundApp = action.kind === "launchApp" ? settings : launcher;
+                  if (action.kind === "launchApp") foregroundApp = settings;
+                  if (action.kind === "home") foregroundApp = launcher;
                   return { status: "applied" };
                 },
               };
@@ -489,6 +547,37 @@ describe.skipIf(!process.env.VERIFY_DATABASE || !databaseUrl)("phone navigation 
         if (binding) {
           expect(await configurePhoneBinding(system, configuration)).toEqual(binding);
         }
+        if (brokenPhone) {
+          const phonePrimary = {
+            provider: brokenPhone.model.provider,
+            modelId: brokenPhone.model.id,
+            credentialId: (
+              await rpc<{ id: string }>("models/connect", {
+                provider: brokenPhone.model.provider,
+                modelId: brokenPhone.model.id,
+                baseUrl: brokenPhone.baseUrl,
+                apiKey: "local",
+                supportsImages: true,
+                credentialId: null,
+                makeDefault: false,
+              })
+            ).id,
+          };
+          const phoneBackup = {
+            provider: secondary.model.provider,
+            modelId: secondary.model.id,
+            credentialId: phone.id,
+          };
+          await rpc("models/setRole", {
+            role: "phone",
+            primary: phonePrimary,
+            backups: [phoneBackup],
+          });
+          expect(await rpc("models/role", { role: "phone" })).toMatchObject({
+            primary: phonePrimary,
+            backups: [phoneBackup],
+          });
+        }
         if (takeover) {
           hub = new UserDeviceHub({ prisma: handles.prisma, address: fixtureOrigin });
           controlTransport = new UserDevices({
@@ -580,9 +669,9 @@ describe.skipIf(!process.env.VERIFY_DATABASE || !databaseUrl)("phone navigation 
           ).resolves.toBe("ready");
           expect(takeoverSocket.checks).toEqual([{ ...binding, method: "phoneCheck" }]);
         }
-        const asks = approval === "allow" || approval === "rebind";
+        const asks = approval === "allow" || approval === "rebind" || approval === "auto";
         await rpc("autoReview/set", {
-          mode: asks ? "ask" : approval === "auto" ? "auto" : "never",
+          mode: approval === "auto" ? "auto" : asks ? "ask" : "never",
         });
         const block = () =>
           rpc("approvalRules/set", {
@@ -606,7 +695,7 @@ describe.skipIf(!process.env.VERIFY_DATABASE || !databaseUrl)("phone navigation 
             });
         const { runId } = await rpc<{ runId: string }>("threads/send", {
           botId: bot.id,
-          text: "Open Settings on the test phone and then return home.",
+          text: goal,
           clientNonce: "test-phone-chat",
         });
         const waitForRun = (status: string) =>
@@ -783,7 +872,7 @@ describe.skipIf(!process.env.VERIFY_DATABASE || !databaseUrl)("phone navigation 
               status: "completed",
               result: duringLaunch
                 ? { status: "uncertain", applied: 0, verified: 0 }
-                : { status: "stopped", applied: 1, verified: 1 },
+                : { status: "stopped", applied: 1, verified: 0 },
             },
           ]);
           const notes = await system.message.findMany({
@@ -828,9 +917,10 @@ describe.skipIf(!process.env.VERIFY_DATABASE || !databaseUrl)("phone navigation 
           );
           releaseLaunch.resolve();
         }
-        await waitForRun("completed");
+        await waitForRun(approval === "rebind" ? "failed" : "completed");
         primary.assertComplete();
         secondary.assertComplete();
+        brokenPhone?.assertComplete();
         expect(pairedRuns).toEqual(
           !expectsDevice
             ? []
@@ -861,6 +951,7 @@ describe.skipIf(!process.env.VERIFY_DATABASE || !databaseUrl)("phone navigation 
         }
         expect(actions).toEqual([
           { kind: "launchApp", app: "Settings" },
+          ...taps,
           ...(!stopped && !uncertain ? [{ kind: "home" }] : []),
         ]);
         const effects = await system.externalEffect.findMany({
@@ -870,17 +961,77 @@ describe.skipIf(!process.env.VERIFY_DATABASE || !databaseUrl)("phone navigation 
           {
             status: "completed",
             result: stopped
-              ? { status: "stopped", visited: ["Settings"] }
+              ? { status: "stopped", applied: 1 }
               : uncertain
-                ? { status: "uncertain", visited: [] }
+                ? { status: "uncertain", applied: 0 }
                 : {
                     status: "completed",
-                    visited: ["Settings"],
-                    returnedHome: true,
-                    applied: interrupted ? 1 : 2,
+                    summary,
+                    applied: 2 + extraTaps,
                   },
           },
         ]);
+        if (extraTaps) {
+          const artifact = await system.artifact.findFirstOrThrow({ where: { runId } });
+          expect(artifact).toMatchObject({
+            memberUserId: identity.userId,
+            mimeType: "image/png",
+          });
+          expect(await system.artifact.count({ where: { runId } })).toBe(1);
+          const replies = await system.message.findMany({ where: { runId, role: "bot" } });
+          expect(replies.map((message) => readMessageBlocks(message).blocks)).toContainEqual([
+            { kind: "text", text: summary },
+            { kind: "image", artifactId: artifact.id, name: artifact.name, mimeType: "image/png" },
+          ]);
+          const downloaded = await rpc<{ contentBase64: string }>("artifacts/getById", {
+            artifactId: artifact.id,
+          });
+          expect(downloaded.contentBase64).toBe(returnedHomeFrame.toString("base64"));
+          expect(
+            await system.phoneControlLease.findUnique({ where: { deviceId: device.id } }),
+          ).toMatchObject({ holder: "idle" });
+
+          const otherSignup = await handles.app.request("/api/auth/sign-up/email", {
+            method: "POST",
+            headers: { "content-type": "application/json", origin: fixtureOrigin },
+            body: JSON.stringify({
+              email: `phone-viewer-${randomUUID()}@rakazo.test`,
+              password: "password12",
+              name: "Another space member",
+            }),
+          });
+          expect(otherSignup.ok).toBe(true);
+          const { user } = (await otherSignup.json()) as { user: { id: string } };
+          const { organizationId } = await system.space.findUniqueOrThrow({
+            where: { id: identity.spaceId },
+            select: { organizationId: true },
+          });
+          const member = { organizationId, userId: user.id, role: "member", createdAt: new Date() };
+          await system.member.create({ data: { id: randomUUID(), ...member } });
+          await system.spaceMember.upsert({
+            where: { spaceId_userId: { spaceId: identity.spaceId, userId: user.id } },
+            create: { id: randomUUID(), spaceId: identity.spaceId, ...member },
+            update: {},
+          });
+          const denied = await handles.app.request("/rpc/artifacts/getById", {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              cookie: sessionCookieHeader(otherSignup),
+              origin: fixtureOrigin,
+              "x-rakazo-space-id": identity.spaceId,
+            },
+            body: JSON.stringify({ json: { artifactId: artifact.id } }),
+          });
+          expect(denied.status).toBe(404);
+        }
+        if (screenshotUnavailable) {
+          expect(effects[0]?.result).toMatchObject({
+            status: "completed",
+            screenshotUnavailable: true,
+          });
+          expect(await system.artifact.count({ where: { runId } })).toBe(0);
+        }
         if (takeover === "resume") {
           const other = await rpc<{ id: string }>("bots/create", {
             name: "Other phone task",
@@ -930,7 +1081,7 @@ describe.skipIf(!process.env.VERIFY_DATABASE || !databaseUrl)("phone navigation 
           await hub?.close();
           await stop?.();
         } finally {
-          await Promise.all([primary.close(), secondary.close()]);
+          await Promise.all([primary.close(), secondary.close(), brokenPhone?.close()]);
           await rm(dataDir, { recursive: true, force: true });
         }
       }

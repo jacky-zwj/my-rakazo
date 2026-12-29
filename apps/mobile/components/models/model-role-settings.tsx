@@ -23,6 +23,8 @@ import {
   MAX_MODEL_BACKUPS,
   modelConnectionNames,
   modelRoleChoiceKey,
+  OPENAI_COMPATIBLE_PROVIDER_ID,
+  phoneModelOptions,
   roleConnectionNames,
   roleModelLabel,
   withConnectionName,
@@ -165,7 +167,19 @@ export function ModelRoleSettings({
   const entryFor = (choice: ModelRoleChoice) =>
     catalogEntryFor(state.catalog, choice.provider, choice.modelId);
   const localizedCatalog = state.catalog.map(localizeModelEntry);
-  const options = connectedBackupOptions(localizedCatalog, credentials, role === "computer", false);
+  const optionsFor = (
+    entries: typeof localizedCatalog,
+    connections: typeof credentials,
+    includeCli: boolean,
+  ) =>
+    role === "phone"
+      ? phoneModelOptions(entries, connections)
+      : connectedBackupOptions(entries, connections, role === "computer", includeCli);
+  const roleProviders =
+    role === "phone"
+      ? providers.filter((provider) => provider.id === OPENAI_COMPATIBLE_PROVIDER_ID)
+      : providers;
+  const options = optionsFor(localizedCatalog, credentials, false);
   const primaryOptions =
     role === "main" ? connectedBackupOptions(localizedCatalog, credentials, false, true) : options;
   // What runs when the member chose no first model; named in the empty row.
@@ -262,12 +276,7 @@ export function ModelRoleSettings({
     const primarySlot = slot === "primary" || slot === "empty";
     const includeCli = role === "main" && primarySlot;
     const all = narrowed
-      ? connectedBackupOptions(
-          narrowed.catalog.map(localizeModelEntry),
-          narrowed.credentials,
-          role === "computer",
-          includeCli,
-        )
+      ? optionsFor(narrowed.catalog.map(localizeModelEntry), narrowed.credentials, includeCli)
       : includeCli
         ? primaryOptions
         : options;
@@ -343,7 +352,7 @@ export function ModelRoleSettings({
       ],
       connectChoices: narrowed
         ? undefined
-        : filterRoleConnectProviders(providers, state.catalog, includeCli).map((provider) => ({
+        : filterRoleConnectProviders(roleProviders, state.catalog, includeCli).map((provider) => ({
             key: connectKey(provider),
             label: provider.name,
             modelLabel: provider.name,

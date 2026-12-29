@@ -33,6 +33,7 @@ const checkpointWhere = (run: { id: string; spaceId: string }) => ({
 });
 
 const workspaceOnly = z.object({ pendingWorkspaceSave: z.string() });
+const phoneTurn = z.object({ phoneBindingId: z.string(), phoneModelKeys: z.string().optional() });
 
 const checkpointRequest = z.object({
   introEffects: z
@@ -59,6 +60,10 @@ export async function loadRunTurnState(prisma: PrismaClient, run: { id: string; 
     "reject",
   );
   const blob = rows[0]?.result;
+  const phone =
+    blob && typeof blob === "object" && "phoneBindingId" in blob
+      ? readJsonColumn(phoneTurn, blob, runTurnCheckpointRow(run.id), "reject")
+      : undefined;
   return {
     turnCheckpoint: typeof blob === "string" ? await openCheckpoint(prisma, run, blob) : undefined,
     pendingWorkspaceSave:
@@ -66,6 +71,8 @@ export async function loadRunTurnState(prisma: PrismaClient, run: { id: string; 
         ? readJsonColumn(workspaceOnly, blob, runTurnCheckpointRow(run.id), "reject")
             .pendingWorkspaceSave
         : undefined,
+    phoneBindingId: phone?.phoneBindingId,
+    phoneModelKeys: phone?.phoneModelKeys,
     introEffects,
   };
 }
@@ -89,7 +96,7 @@ export async function saveRunTurnCheckpoint(
   run: { id: string; spaceId: string },
   leaseOwner: string,
   leaseFence: number,
-  blob: string | z.infer<typeof workspaceOnly>,
+  blob: string | z.infer<typeof workspaceOnly> | z.infer<typeof phoneTurn>,
 ): Promise<void> {
   const encryption = contentEncryptionOf(prisma);
   const result =

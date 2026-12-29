@@ -188,12 +188,9 @@ export function createAndroidEmulatorDevice({
       try {
         // The act re-captures to verify the frame; it keeps the frame's own app scope.
         const current = await capture(signal, expected.anyApp);
-        const needsUnchangedPixels = action.kind !== "home" && action.kind !== "launchApp";
-        if (
-          expected.binding !== current.binding ||
-          (needsUnchangedPixels && expected.pixels !== current.pixels)
-        )
-          return notApplied("stale_frame");
+        // A live map keeps changing pixels while the app and screen size stay put. Requiring
+        // an identical screenshot made every tap and swipe on those screens stale_frame.
+        if (expected.binding !== current.binding) return notApplied("stale_frame");
         const foregroundApp = current.foregroundApp;
         async function ready(): Promise<NotApplied | undefined> {
           if (!(await authorize({ frameId, foregroundApp, action }, signal)))
