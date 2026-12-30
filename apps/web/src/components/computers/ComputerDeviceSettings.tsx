@@ -131,7 +131,8 @@ export function ComputerDeviceSettings() {
   const { t } = useLingui();
   const access = useDeviceChange();
   const { thisComputer, thisComputerPending, plainHttp, devicesQuery, change } = access;
-  const devicesRead = useQuery(devicesQuery);
+  // A computer can drop off while Settings stays open.
+  const devicesRead = useQuery({ ...devicesQuery, refetchOnWindowFocus: "always" });
   const { phoneAccess } = useDesktopPhoneAccess();
   const devices = devicesRead.data?.devices ?? [];
   const phones = devicesRead.data?.phones ?? [];

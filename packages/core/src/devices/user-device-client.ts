@@ -1,4 +1,4 @@
-import type { EmulatorPairingCode, UserDeviceList, UserDeviceSummary } from "@rakazo/contracts";
+import type { EmulatorPairingCode, UserDeviceList } from "@rakazo/contracts";
 import {
   EMULATOR_PAIRING_CODE_PATH,
   emulatorCheckResponse,
@@ -30,13 +30,6 @@ export async function listPairedDevicesWith(
   } catch {
     throw new Error(failureMessage);
   }
-}
-
-export async function listUserDevicesWith(
-  request: UserDeviceRequest,
-  failureMessage: string,
-): Promise<UserDeviceSummary[]> {
-  return (await listPairedDevicesWith(request, failureMessage)).devices;
 }
 
 export async function removeUserDeviceWith(

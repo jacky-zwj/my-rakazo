@@ -58,8 +58,9 @@ import {
   readEmulatorCheckBinding,
   visibleEmulatorBinding,
 } from "../../devices/transport/phone-request-access.js";
-import type { HostComputerFrame, HostComputerRequest } from "./host-computer-protocol.js";
+import type { HostComputerRequest } from "./host-computer-protocol.js";
 import { HOST_COMPUTER_MAX_BYTES, hostComputerDeadlineMs } from "./host-computer-protocol.js";
+import { FrameQueue, framesToValues, isTerminal } from "./user-device-frames.js";
 import type {
   PairedDeviceRequest,
   UserDevice,
@@ -113,7 +114,7 @@ export interface UserDeviceSocket {
   ping(): void;
   terminate(): void;
   on(event: "message", listener: (data: unknown) => void): unknown;
-  on(event: "close", listener: () => void): unknown;
+  on(event: "close", listener: (code?: number, reason?: Buffer | string) => void): unknown;
   on(event: "pong", listener: () => void): unknown;
   on(event: "error", listener: (error: Error) => void): unknown;
 }
@@ -134,8 +135,15 @@ interface LiveDevice {
   socket: UserDeviceSocket;
   pending: Map<string, FrameQueue>;
   alive: boolean;
+  connectedAt: number;
   /** Settles once this connection's initial DB upsert finishes or is skipped. */
   recorded?: Promise<void>;
+}
+
+function closeReasonText(reason: Buffer | string | undefined): string {
+  const text =
+    typeof reason === "string" ? reason : Buffer.isBuffer(reason) ? reason.toString("utf8") : "";
+  return text.replace(/\p{Cc}+/gu, " ").trim();
 }
 
 /** Why a device was revoked, as the device is told. */
@@ -257,7 +265,14 @@ export class UserDeviceHub {
   /** Registers a connected device socket; a newer socket for the same device replaces the older. */
   async attach(device: AuthenticatedDevice, socket: UserDeviceSocket): Promise<string> {
     const connectionId = randomUUID();
-    const entry: LiveDevice = { device, connectionId, socket, pending: new Map(), alive: true };
+    const entry: LiveDevice = {
+      device,
+      connectionId,
+      socket,
+      pending: new Map(),
+      alive: true,
+      connectedAt: Date.now(),
+    };
     const previous = this.live.get(device.id);
     this.live.set(device.id, entry);
     if (previous) this.drop(previous, DISCONNECTED_MESSAGE, [4000, "Replaced"]);
@@ -276,8 +291,17 @@ export class UserDeviceHub {
       });
       socket.terminate();
     });
-    socket.on("close", () => {
+    socket.on("close", (code, reason) => {
       if (this.live.get(device.id) !== entry) return;
+      getLogger().warn("user device socket closed", {
+        "device.id": device.id,
+        "connection.id": connectionId,
+        platform: device.platform,
+        code,
+        reason: closeReasonText(reason),
+        durationMs: Date.now() - entry.connectedAt,
+        inFlightCount: entry.pending.size,
+      });
       this.drop(entry, DISCONNECTED_MESSAGE);
     });
     const now = new Date();
@@ -397,6 +421,7 @@ export class UserDeviceHub {
   }
 
   private receive(entry: LiveDevice, data: unknown) {
+    entry.alive = true;
     const text = String(data);
     let parsed: unknown;
     try {
@@ -463,13 +488,28 @@ export class UserDeviceHub {
     const entries = [...this.live.values()];
     for (const entry of entries) {
       if (!entry.alive) {
+        getLogger().warn("user device heartbeat timeout", {
+          "device.id": entry.device.id,
+          "connection.id": entry.connectionId,
+          platform: entry.device.platform,
+          durationMs: Date.now() - entry.connectedAt,
+          inFlightCount: entry.pending.size,
+        });
         this.drop(entry, DISCONNECTED_MESSAGE);
         continue;
       }
       entry.alive = false;
       try {
         entry.socket.ping();
-      } catch {
+      } catch (error) {
+        getLogger().warn("user device heartbeat ping failed", {
+          "device.id": entry.device.id,
+          "connection.id": entry.connectionId,
+          platform: entry.device.platform,
+          durationMs: Date.now() - entry.connectedAt,
+          inFlightCount: entry.pending.size,
+          error,
+        });
         this.drop(entry, DISCONNECTED_MESSAGE);
       }
     }
@@ -884,83 +924,5 @@ export class UserDevices implements UserDeviceGateway {
       name: connection.device.name,
       platform: connection.device.platform,
     };
-  }
-}
-
-async function* framesToValues<T>(
-  frames: AsyncIterable<unknown>,
-  signal: AbortSignal,
-): AsyncIterable<T> {
-  for await (const raw of frames) {
-    signal.throwIfAborted();
-    const frame = hostFrame<T>(raw);
-    if (!frame) throw new Error("Your computer sent an invalid response");
-    if ("error" in frame) throw new Error(frame.error);
-    if ("heartbeat" in frame) continue;
-    if ("done" in frame) return;
-    yield frame.value;
-  }
-  signal.throwIfAborted();
-  throw new Error(DISCONNECTED_MESSAGE);
-}
-
-function hostFrame<T>(value: unknown): HostComputerFrame<T> | null {
-  if (!value || typeof value !== "object") return null;
-  const frame = value as Record<string, unknown>;
-  if (typeof frame.error === "string") return { error: frame.error };
-  if (frame.heartbeat === true) return { heartbeat: true };
-  if (frame.done === true) return { done: true };
-  if ("value" in frame) return { value: frame.value as T };
-  return null;
-}
-
-function isTerminal(frame: unknown) {
-  const parsed = hostFrame(frame);
-  return !parsed || "error" in parsed || "done" in parsed;
-}
-
-/** Buffers device frames for one request until its consumer reads them. */
-class FrameQueue implements AsyncIterable<unknown> {
-  private readonly items: Array<{ frame: unknown; size: number }> = [];
-  private bytes = 0;
-  private error: unknown;
-  private failed = false;
-  /** The connection went away, so there is no device to cancel on. */
-  lost = false;
-  private wake?: () => void;
-
-  push(frame: unknown, size: number) {
-    if (this.failed) return;
-    this.bytes += size;
-    if (this.bytes > 2 * MAX_MESSAGE_BYTES) {
-      this.fail(new Error("Response from your computer is too large"));
-      return;
-    }
-    this.items.push({ frame, size });
-    this.wake?.();
-  }
-
-  fail(error: unknown, lost = false) {
-    if (this.failed) return;
-    this.failed = true;
-    this.lost = lost;
-    this.error = error;
-    this.wake?.();
-  }
-
-  async *[Symbol.asyncIterator]() {
-    while (true) {
-      if (this.failed) throw this.error;
-      const next = this.items.shift();
-      if (next) {
-        this.bytes -= next.size;
-        yield next.frame;
-        continue;
-      }
-      await new Promise<void>((resolve) => {
-        this.wake = resolve;
-      });
-      this.wake = undefined;
-    }
   }
 }

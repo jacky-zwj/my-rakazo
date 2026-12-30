@@ -22,7 +22,31 @@ import { skillsRpc } from "../skills/skills-rpc.js";
 import { spacesRpc } from "../spaces/spaces-rpc.js";
 import { threadsRpc } from "../threads/threads-rpc.js";
 
-export const appContract = {
+/** Every router's procedures. No two routers name a procedure alike. */
+type Routers = typeof accountRpc &
+  typeof billingRpc &
+  typeof spacesRpc &
+  typeof serverRpc &
+  typeof browserSyncRpc &
+  typeof computersRpc &
+  typeof devicesRpc &
+  typeof modelsRpc &
+  typeof botsRpc &
+  typeof threadsRpc &
+  typeof meetingsRpc &
+  typeof meetingCalendarRpc &
+  typeof phoneCallsRpc &
+  typeof routinesRpc &
+  typeof artifactsRpc &
+  typeof skillsRpc &
+  typeof integrationsRpc &
+  typeof runsRpc;
+
+/**
+ * The whole API in one contract. Typed by name: inferred, it is longer than TypeScript will
+ * serialize into a declaration.
+ */
+export const appContract: Routers = {
   ...accountRpc,
   ...billingRpc,
   ...spacesRpc,

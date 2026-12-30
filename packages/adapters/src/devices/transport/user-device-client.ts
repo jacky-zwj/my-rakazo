@@ -209,16 +209,25 @@ function connectPairedDevice(options: UserDeviceClientOptions | PairedPhoneOptio
     ws.on("unexpected-response", (request, response) => {
       request.destroy();
       ws.terminate();
-      if (response.statusCode === 401)
+      if (response.statusCode === 401) {
         revoked(
           userDeviceRevokeReason.safeParse(response.headers[USER_DEVICE_REVOKED_HEADER]).data,
         );
+        return;
+      }
+      getLogger().warn("user device client unexpected response", {
+        statusCode: response.statusCode,
+      });
     });
     ws.on("open", () => {
       openedAt = Date.now();
       // A silent network drop otherwise leaves the device looking connected for hours.
       ping = setInterval(() => {
         if (!alive) {
+          getLogger().warn("user device client ping timeout", {
+            durationMs: Date.now() - openedAt,
+            inFlightCount: calls.size,
+          });
           ws.terminate();
           return;
         }
@@ -227,14 +236,31 @@ function connectPairedDevice(options: UserDeviceClientOptions | PairedPhoneOptio
       }, PING_INTERVAL_MS);
       ping.unref();
     });
+    ws.on("ping", () => {
+      alive = true;
+    });
     ws.on("pong", () => {
       alive = true;
     });
-    ws.on("error", () => {
+    ws.on("error", (error) => {
       /* "close" follows and reconnects. */
+      getLogger().warn("user device client socket error", { error });
     });
-    ws.on("close", () => {
+    ws.on("close", (code, reason) => {
       clearInterval(ping);
+      const inFlightCount = calls.size;
+      const durationMs = openedAt ? Date.now() - openedAt : 0;
+      if (!stopped) {
+        getLogger().warn("user device client socket closed", {
+          code,
+          reason: reason
+            .toString("utf8")
+            .replace(/\p{Cc}+/gu, " ")
+            .trim(),
+          durationMs,
+          inFlightCount,
+        });
+      }
       // A lost response is never retried, so in-flight work stops with the connection.
       for (const { call } of calls.values()) call.abort();
       calls.clear();
@@ -243,7 +269,7 @@ function connectPairedDevice(options: UserDeviceClientOptions | PairedPhoneOptio
         refuseWaiting = undefined;
         abortPhone = undefined;
       }
-      if (openedAt && Date.now() - openedAt >= PING_INTERVAL_MS) attempt = 0;
+      if (openedAt && durationMs >= PING_INTERVAL_MS) attempt = 0;
       scheduleReconnect();
     });
     ws.on("message", (data, isBinary) => {

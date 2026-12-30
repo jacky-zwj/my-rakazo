@@ -1,7 +1,6 @@
 import { saveRunTurnCheckpoint, withReadCache } from "@rakazo/db";
 import { bestEffort, getLogger } from "@rakazo/logging";
 import { resolveRunMediaSources } from "../../media/media-sources.js";
-import { hostedMediaWithinAllowance } from "../../media/media-usage.js";
 import { isMeetingChat, recentChatMeetings } from "../../meetings/meeting-chat.js";
 import { recentMeetingContext } from "../../meetings/meeting-chat.prompt.js";
 import { READ_MEETING_TRANSCRIPT } from "../../meetings/meeting-chat.tool-definition.js";
@@ -23,9 +22,13 @@ import {
 } from "./run-assembly-capabilities.js";
 import { buildTurnPrompt, createRunContext, loadPromptHistory } from "./run-assembly-context.js";
 import { loadTurnContext, readThreadHistory } from "./run-assembly-history.js";
-import { preloadRunMetadata } from "./run-assembly-metadata.js";
 import type { ConnectedRun } from "./run-assembly-records.js";
-import { connectRun, loadRunRecords, loadSavedTurn } from "./run-assembly-records.js";
+import {
+  connectRun,
+  loadRunRecords,
+  loadSavedTurn,
+  preloadRunMetadata,
+} from "./run-assembly-records.js";
 import { loadComputerInstructions } from "./run-computer-instructions.js";
 import { loadDeviceAccess } from "./run-device-access.js";
 import { loadModelFallbacks } from "./run-model-fallbacks.js";
@@ -97,9 +100,9 @@ async function assemble(services: RunExecutorServices, hold: RunHold, timing: As
       : Promise.resolve([]),
     hold.deps.artifacts
       ? timing.measure("media", () =>
-          hostedMediaWithinAllowance(hold.deps.prisma, services.mediaGeneration).then(
-            (mediaGeneration) =>
-              resolveRunMediaSources({ ...hold.deps, mediaGeneration }, hold.run),
+          resolveRunMediaSources(
+            { ...hold.deps, mediaGeneration: services.mediaGeneration },
+            hold.run,
           ),
         )
       : Promise.resolve({}),

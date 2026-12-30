@@ -94,7 +94,16 @@ export const accountRpc = {
         }),
       )
       .output(z.object({ ok: z.literal(true) })),
-    revoke: oc.input(z.object({ key: z.string().nullable() })).output(AiConsentStatusSchema),
+    revoke: oc
+      .input(
+        z.object({
+          key: z
+            .string()
+            .regex(/^[a-f0-9]{64}$/)
+            .nullable(),
+        }),
+      )
+      .output(AiConsentStatusSchema),
   },
   location: {
     /** One fix from the owner's phone app. Stored until `disable`, and read only by phone tasks. */
