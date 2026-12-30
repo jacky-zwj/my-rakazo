@@ -372,6 +372,7 @@ describe.skipIf(!process.env.VERIFY_DATABASE || !databaseUrl)("phone navigation 
       let hub: UserDeviceHub | undefined;
       let controlTransport: UserDevices | undefined;
       let takeoverSocket: TakeoverSocket | undefined;
+      let stopThreadRuns: (() => Promise<unknown>) | undefined;
       try {
         const { createApp } = await import("@rakazo/api/app");
         const handles = await createApp({
@@ -516,6 +517,7 @@ describe.skipIf(!process.env.VERIFY_DATABASE || !databaseUrl)("phone navigation 
           notifyOnFinish: false,
         });
         await discardBotIntroRun(handles, cookie, bot.id);
+        stopThreadRuns = () => rpc("threads/stop", { botId: bot.id });
         await rpc("bots/update", {
           botId: bot.id,
           modelProvider: primary.model.provider,
@@ -1114,6 +1116,9 @@ describe.skipIf(!process.env.VERIFY_DATABASE || !databaseUrl)("phone navigation 
         releaseHold.resolve();
         releaseCapture.resolve();
         try {
+          // The cases share one database: a run left queued here would be taken up by every later
+          // case's app, and a case that waits for the app to settle would wait for its turns.
+          await stopThreadRuns?.();
           await hub?.close();
           await stop?.();
         } finally {
