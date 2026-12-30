@@ -363,8 +363,10 @@ async function navigate(ctx: RunContext, call: ToolCall, saved?: PhoneNavigation
             allowedPackages: approvedPackages,
             checkpoint: taskCheckpoint,
             retryDecisionError: (error) => error instanceof PhoneDecisionFormatError,
-            decide: (observation, signal, confirmed, { summary, retryApp } = {}) =>
-              requestDecision(
+            // Destructured in the body: a pattern in the parameter loses its contextual type here.
+            decide: (observation, signal, confirmed, options = {}) => {
+              const { summary, retryApp } = options;
+              return requestDecision(
                 {
                   goal,
                   apps,
@@ -378,7 +380,8 @@ async function navigate(ctx: RunContext, call: ToolCall, saved?: PhoneNavigation
                   ...(summary !== undefined && { doneWhen: summary }),
                 },
                 signal,
-              ),
+              );
+            },
           })
         : await drivePhoneNavigation({
             device: taskDevice,
@@ -396,9 +399,13 @@ async function navigate(ctx: RunContext, call: ToolCall, saved?: PhoneNavigation
                 signal,
               ),
           });
-    if ("completionFrame" in outcome && outcome.completionFrame) {
-      const { completionFrame, ...completed } = outcome;
-      completedTask = { result: completed, frame: completionFrame };
+    if (outcome.status === "completed" && "completionFrame" in outcome && outcome.completionFrame) {
+      const completed = {
+        status: "completed" as const,
+        summary: outcome.summary,
+        applied: outcome.applied,
+      };
+      completedTask = { result: completed, frame: outcome.completionFrame };
       result = completed;
     } else {
       result = outcome;

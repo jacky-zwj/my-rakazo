@@ -51,6 +51,7 @@ import {
   lazyCatalogTools,
   resolveCatalogCall,
 } from "../../tools/lazy-tool-catalog.js";
+import { withPhoneBindings } from "../phone/phone-binding.test-support.js";
 import {
   approvalRuleCallArgs,
   prepareApprovalRuleSuggestion,
@@ -422,7 +423,7 @@ function fixture({
     | { executionId: string; checkpoint: Omit<TurnCheckpoint, "provider" | "model"> }
     | undefined;
   const spending = fakeSpendingPrisma(spendingLimit);
-  const prisma = {
+  const prisma = withPhoneBindings({
     $transaction: vi.fn(async (fn: (tx: unknown) => unknown) => fn(prisma)),
     $executeRaw: vi.fn(async () => 0),
     // The settings lock on a bot finds its row; every other raw query finds none.
@@ -710,7 +711,7 @@ function fixture({
       findMany: vi.fn(async () => []),
     },
     externalEffect,
-  };
+  });
   const transactionalPrisma = Object.assign(prisma, {
     $executeRaw: vi.fn(fakeCheckpointWrite(turnCheckpoints)),
     // Settings writes lock the calling bot or a fleet target.

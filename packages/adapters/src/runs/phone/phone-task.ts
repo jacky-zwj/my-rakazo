@@ -25,6 +25,17 @@ function boundAppName(value: string, apps: readonly BoundPhoneApp[]) {
   if (matches.length === 1) return matches[0]!.name;
 }
 
+/**
+ * How a phone task ended, the steps it confirmed, and when completed, the frame judged done.
+ * A task resumed with a step still unconfirmed ends uncertain without naming that step.
+ */
+type PhoneTaskOutcome =
+  | (Awaited<ReturnType<typeof runPhoneLoop>> & {
+      applied: number;
+      completionFrame?: PhoneObservation;
+    })
+  | { status: "uncertain"; applied: number };
+
 export async function drivePhoneTask({
   device,
   signal,
@@ -49,7 +60,7 @@ export async function drivePhoneTask({
     progress: PhoneNavigationProgress;
     save(progress: PhoneNavigationProgress): Promise<void>;
   };
-}) {
+}): Promise<PhoneTaskOutcome> {
   let progress = checkpoint.progress;
   if (progress.pending) return { status: "uncertain", applied: progress.applied };
   const save = async (patch: Partial<PhoneNavigationProgress>) => {

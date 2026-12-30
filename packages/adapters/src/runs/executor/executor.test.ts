@@ -45,6 +45,7 @@ import {
 import { REACTION_SILENT_REPLY_GUIDANCE } from "../assembly/run-replies.prompt.js";
 import { createRunWorkspaceCheckpoint } from "../lifecycle/run-lifecycle.js";
 import { runNotificationsEnabled } from "../lifecycle/run-notifications.js";
+import { withPhoneBindings } from "../phone/phone-binding.test-support.js";
 import {
   followUpsOffered,
   offeredFleetTools,
@@ -68,7 +69,7 @@ import { createRunExecutor as createExecutor } from "./executor.js";
 import { executorDeps, fakeRuntime } from "./executor.test-support.js";
 
 const createRunExecutor = (deps: Parameters<typeof createExecutor>[0]) =>
-  createExecutor({ ...deps, prisma: withModelRoles(deps.prisma) });
+  createExecutor({ ...deps, prisma: withPhoneBindings(withModelRoles(deps.prisma)) });
 
 describe("bot tool permissions", () => {
   it("describes bounded cross-chat keyword fanout and authorized reads", () => {

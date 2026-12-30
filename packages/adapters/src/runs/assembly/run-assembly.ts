@@ -57,8 +57,11 @@ async function assemble(services: RunExecutorServices, hold: RunHold, timing: As
   const saved = await loadSavedTurn(services, hold);
   timing.stage("records");
   const records = await loadRunRecords(services, hold, { saved, timing });
-  if (saved.checkpointLoadError) throw saved.checkpointLoadError;
-  const phoneNavigation = await loadPhoneRunBinding(hold, records, saved.resolveCheckpointModel);
+  // Without its saved turn a phone task cannot be told from a new one; the model turn fails on
+  // the unreadable checkpoint before any phone step.
+  const phoneNavigation = saved.checkpointLoadError
+    ? undefined
+    : await loadPhoneRunBinding(hold, records, saved.resolveCheckpointModel);
   const directPhone =
     !saved.storedTurnCheckpoint && Boolean(phoneNavigation || saved.phoneBindingId);
   if (directPhone) {
