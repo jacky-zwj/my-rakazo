@@ -18,7 +18,9 @@ import { deferred } from "@rakazo/core/test-async";
 import {
   acquireManualPhoneControl,
   configurePhoneBinding,
+  readManualPhoneControl,
   readMessageBlocks,
+  releaseManualPhoneControl,
   runAsSystem,
 } from "@rakazo/db";
 import { describe, expect, it } from "vitest";
@@ -628,6 +630,40 @@ describe.skipIf(!process.env.VERIFY_DATABASE || !databaseUrl)("phone navigation 
               rpc("devices/setEmulatorBinding", { ...set, botId: "unrelated-bot" }),
             ).rejects.toThrow("Choose one of your bots");
             await expect(rpc("devices/setEmulatorBinding", set)).resolves.toEqual({ ok: true });
+            const projection = await rpc<EmulatorBindingView>("devices/emulatorBindingForBot", {
+              botId: bot.id,
+            });
+            expect(projection.appNames).toEqual(configuration.apps.map(({ name }) => name));
+            await expect(
+              acquireManualPhoneControl(system, device.id, identity.userId, {
+                bindingId: randomUUID(),
+              }),
+            ).resolves.toBeUndefined();
+            const snapshot = await acquireManualPhoneControl(system, device.id, identity.userId, {
+              bindingId: projection.bindingId!,
+            });
+            expect(snapshot).toBeDefined();
+            await expect(
+              acquireManualPhoneControl(system, device.id, identity.userId, {
+                bindingId: projection.bindingId!,
+              }),
+            ).resolves.toBeUndefined();
+            // Simulate a closed app whose last release never reached the server.
+            await system.phoneControlLease.update({
+              where: { deviceId: device.id },
+              data: { expiresAt: new Date(0) },
+            });
+            await expect(
+              readManualPhoneControl(system, device.id, identity.userId, snapshot!.generation),
+            ).resolves.toBeUndefined();
+            const next = await acquireManualPhoneControl(system, device.id, identity.userId, {
+              bindingId: projection.bindingId!,
+            });
+            expect(next!.generation).toBeGreaterThan(snapshot!.generation);
+            expect(
+              (await releaseManualPhoneControl(system, snapshot!, snapshot!.generation)).count,
+            ).toBe(0);
+            await releaseManualPhoneControl(system, next!, next!.generation);
             const afterBind = await rpc<EmulatorBindingView>("devices/emulatorBinding", candidate);
             expect(afterBind).toMatchObject({
               state: "ready",

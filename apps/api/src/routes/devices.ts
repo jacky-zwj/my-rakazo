@@ -7,6 +7,7 @@ import {
   submitDeviceResult,
 } from "@rakazo/adapters";
 import type { Actor, EmulatorBindingEdit, EmulatorBindingView } from "@rakazo/contracts";
+import { phoneNavigationApps } from "@rakazo/contracts";
 import { ClientError } from "@rakazo/core";
 import {
   pairedDeviceChangesScope,
@@ -77,7 +78,7 @@ export function devicesRoutes(ctx: RouterContext) {
               bot: { userId: actor.userId, spaceId: actor.spaceId, archivedAt: null },
               device: { userId: actor.userId, kind: "emulator", revokedAt: null },
             },
-            select: { deviceId: true },
+            select: { deviceId: true, id: true, apps: true },
           });
           if (!bound) return null;
           const { binding, bots, otherSpace } = await readEmulatorBindingSettings(
@@ -85,15 +86,17 @@ export function devicesRoutes(ctx: RouterContext) {
             actor,
             bound.deviceId,
           );
+          if (otherSpace || binding?.id !== bound.id || binding.botId !== input.botId) return null;
+          const apps = phoneNavigationApps.safeParse(bound.apps);
           const view: EmulatorBindingView = {
-            state: otherSpace ? "other_space" : "gateway_unavailable",
-            bindingId: binding?.id ?? null,
-            botId: binding?.botId ?? null,
+            state: "gateway_unavailable",
+            bindingId: bound.id,
+            botId: input.botId,
+            appNames: apps.data?.map(({ name }) => name),
             bots,
             model: null,
             deviceId: bound.deviceId,
           };
-          if (otherSpace) return view;
           const catalog = await catalogFor(actor, bound.deviceId, signal);
           if (!catalog) return view;
           const selected = await phoneBindingModel(deps.prisma, deps.secrets, actor);

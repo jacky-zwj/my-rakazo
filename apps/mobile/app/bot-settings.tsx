@@ -36,8 +36,7 @@ import { BotSharing } from "../components/bots/bot-sharing";
 import { useMeetingSpeechSettings } from "../components/bots/meeting-speech-settings";
 import { MemorySuggestions } from "../components/bots/memory-suggestions";
 import { ProfileEditDialog } from "../components/bots/profile-edit-dialog";
-import { useComputerHomeVersionRows } from "../components/computers/computer-home-versions";
-import { useComputerMaintenanceRows } from "../components/computers/computer-maintenance-actions";
+import { BotDeviceSettings, ComputerSettings } from "../components/computers/bot-device-settings";
 import { glassHeaderOptions } from "../components/native/glass-title";
 import { NativeActionButton } from "../components/native/native-action-button";
 import { NativeSymbol } from "../components/native/native-symbol";
@@ -62,7 +61,7 @@ import {
 import { CallKeyboardContext } from "../lib/calls/call-keyboard-context";
 import { loadSpeechRate, speechRate } from "../lib/calls/speech-rate-preference";
 import { COMPUTER_LIFECYCLE_TIMEOUT_MS } from "../lib/computers/computer";
-import { useBotUsesPhone } from "../lib/computers/use-bot-uses-phone";
+import { useBotPhoneBinding } from "../lib/computers/use-bot-phone-binding";
 import { useDateLocale } from "../lib/i18n/i18n";
 import { useSideInsets } from "../lib/layout/side-insets";
 import { connectableCliChoices, connectableCliHref } from "../lib/models/model-connection-request";
@@ -117,7 +116,6 @@ function BotSettings() {
     dailyCheckIns: boolean;
     crossSpaceCommunication: boolean;
   } | null>(null);
-  const usesPhone = useBotUsesPhone(botId);
   const meQuery = useScreenQuery(rpcQuery("me"));
   const catalogQuery = useScreenQuery(rpcQuery("models/list"));
   const credentialsQuery = useScreenQuery(rpcQuery("models/credentials"));
@@ -137,8 +135,9 @@ function BotSettings() {
   const shownError =
     error ?? (botQuery.error && !bot ? errorText(botQuery.error, t`Could not load bot`) : null);
   const canEdit = bot?.canEdit ?? true;
-  const computerMaintenanceRows = useComputerMaintenanceRows(botId, canEdit);
-  const computerHomeVersionRows = useComputerHomeVersionRows(botId);
+  const canManageDevice = bot && bot.ownerId === me?.userId && canEdit;
+  const binding = useBotPhoneBinding(botId);
+  const usesComputer = binding.isSuccess && !binding.data?.deviceId;
   const [deviceVoiceEnabled, setDeviceVoiceEnabled] = useState(false);
   const [voices, setVoices] = useState<Voice[]>([]);
   const [voiceId, setVoiceId] = useState<string | undefined>();
@@ -434,7 +433,7 @@ function BotSettings() {
           : null;
       }
       if (autoSpeak !== bot.autoSpeak) update.autoSpeak = autoSpeak;
-      if (computerMode !== bot.computerMode) {
+      if (usesComputer && computerMode !== bot.computerMode) {
         await send(
           "bots/setComputer",
           { botId, mode: computerMode },
@@ -442,7 +441,6 @@ function BotSettings() {
         );
         reads.patch({ computerMode });
       }
-      // Use key presence so clearing description to "" still persists.
       if (Object.keys(update).length > 1) {
         const updated = await send("bots/update", update);
         // Saved edits and their history become the baseline, so a retry does not resend them.
@@ -496,7 +494,7 @@ function BotSettings() {
       instructions !== (bot.instructions ?? "") ||
       color !== bot.color ||
       avatarSet !== resolveBotAvatarSet(bot.avatarSet) ||
-      computerMode !== bot.computerMode ||
+      (usesComputer && computerMode !== bot.computerMode) ||
       autoSpeak !== bot.autoSpeak ||
       (!lockedModel &&
         ((selectedModel?.provider ?? null) !== (bot.modelProvider ?? null) ||
@@ -720,16 +718,18 @@ function BotSettings() {
                 />
               ) : null}
             </SettingsGroup>
-            <SettingsGroup>
-              <SettingsSwitch
-                label={t`Own computer`}
-                value={computerMode === "dedicated"}
-                disabled={!canEdit || bot?.access === "selected"}
-                onChange={(value) => setComputerMode(value ? "dedicated" : "team")}
+            {canManageDevice && !saving.pending && binding.isSuccess && (
+              <BotDeviceSettings botId={botId} binding={binding.data} />
+            )}
+            {usesComputer && (
+              <ComputerSettings
+                botId={botId}
+                mode={computerMode}
+                canEdit={canEdit}
+                selectedAccess={bot?.access === "selected"}
+                onChange={setComputerMode}
               />
-              {computerMaintenanceRows}
-              {computerHomeVersionRows}
-            </SettingsGroup>
+            )}
             {/* Only someone who can switch it sees a shared bot's choice; a private bot always says so. */}
             {bot?.canChangeConversationMode || conversationMode.value === "private" ? (
               <SettingsGroup>
@@ -798,10 +798,9 @@ function BotSettings() {
                 }}
               />
             </SettingsGroup>
-            {speech.rows}
             {bot ? (
               <BotPermissionsGroup
-                usesPhone={usesPhone}
+                usesPhone={!usesComputer}
                 disabledBuiltinTools={disabledTools.value}
                 onDisabledBuiltinToolsChange={savePermission(disabledTools)}
                 dailyCheckIns={dailyCheckIns.value}

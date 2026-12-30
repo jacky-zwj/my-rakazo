@@ -196,6 +196,7 @@ const FULL_WINDOW_ROUTES = new Set([
   "/pair",
   "/image",
   "/computer",
+  "/phone",
   "/share",
 ]);
 
@@ -901,6 +902,7 @@ function LayoutContent() {
                         name="collections/index"
                         options={glassHeaderOptions(t`Lists`)}
                       />
+                      <Stack.Screen name="phone" options={{ title: t`Phone` }} />
                       <Stack.Screen name="computer" options={{ title: t`Computer` }} />
                       <Stack.Screen
                         name="image"

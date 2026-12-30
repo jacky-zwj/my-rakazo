@@ -31,7 +31,7 @@ servers from the inbox title menu or Settings. See
 
 - Chat with bots and groups, attach photos, files or camera shots, and talk instead of typing.
 - Answer questions and [approvals](./approvals.md), and save credentials a bot asks for.
-- Open a bot's profile to see its **Computer** and settings, or go to **Routines** to
+- Open a bot's profile to see its **Phone** or **Computer** and settings, or go to **Routines** to
   [create or edit a routine](./routines.md#on-mobile).
 - Take control of a bot's computer, with an on-screen keyboard.
 - Call a bot, or answer when a bot calls you. See [Voice and calls](./voice-and-calls.md).
@@ -46,6 +46,20 @@ server uses. Review or withdraw it later in **AI data sharing** in Settings.
 On an iPad, an unfolded iPhone Duo or an Android tablet, the chat list stays beside the open chat.
 
 Turn off **Haptics** in Settings if you don't want touch feedback.
+
+## View and control a bot’s phone
+
+On Android or iOS, open the bot’s chat and tap its name, then **Phone**. The live screen starts
+in view-only mode. **Take control** enables touch, **Phone back** and **Phone home** on the
+connected Android device. **Release control** hands it back. The app closes the connection when
+you leave the screen or go into the background.
+
+Choose **Use snapshots** if the live stream cannot connect. Take control to get a snapshot,
+then turn on **Control phone here** to tap or swipe. Refresh after an uncertain action before
+deciding whether to try it again. **Bound apps** lists the names saved when the phone was bound.
+
+To choose the device, open **Edit → Advanced** on the bot’s profile, change **Device** to **Phone**, select a
+paired phone and save. Pair a device in the computer settings first if the list is empty.
 
 ## What stays on web and desktop
 

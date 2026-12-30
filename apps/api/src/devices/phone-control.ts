@@ -6,6 +6,7 @@ import {
   readManualPhoneControl,
   releaseManualPhoneControl,
   renewLivePhoneControl,
+  SNAPSHOT_IDLE_MS,
 } from "@rakazo/db";
 import { bestEffort } from "@rakazo/logging";
 import type { Hono } from "hono";
@@ -14,10 +15,13 @@ import { z } from "zod";
 import { parseJson, readBoundedBody } from "../http/http-body.js";
 
 const phoneControlRequest = z.discriminatedUnion("action", [
-  z.strictObject({ action: z.literal("hold") }),
+  z.strictObject({ action: z.literal("hold"), bindingId: z.uuid().optional() }),
   z.strictObject({ action: z.literal("release"), generation: z.number().int().positive() }),
 ]);
-const phonePreviewRequest = z.strictObject({ generation: z.number().int().positive() });
+const phonePreviewRequest = z.strictObject({
+  generation: z.number().int().positive(),
+  bindingId: z.uuid().optional(),
+});
 const phoneApplyRequest = z.strictObject({
   generation: z.number().int().positive(),
   frameId: z.string().uuid(),
@@ -63,7 +67,10 @@ export function mountPhoneControlRoutes(
     if (!binding || binding.botId !== offer.data.botId) return c.body(null, 404);
     const target = { ...binding, userId: actor.userId, deviceId };
     const held = offer.data.control
-      ? await acquireManualPhoneControl(prisma, deviceId, actor.userId, true)
+      ? await acquireManualPhoneControl(prisma, deviceId, actor.userId, {
+          live: true,
+          bindingId: target.bindingId,
+        })
       : undefined;
     if (offer.data.control && !held) return c.body(null, 409);
     c.header("Cache-Control", "no-store");
@@ -137,14 +144,26 @@ export function mountPhoneControlRoutes(
     const deviceId = c.req.param("deviceId");
     const target =
       action === "hold"
-        ? await acquireManualPhoneControl(prisma, deviceId, actor.userId)
+        ? await acquireManualPhoneControl(prisma, deviceId, actor.userId, {
+            bindingId: input.data.bindingId,
+          })
         : await readManualPhoneControl(prisma, deviceId, actor.userId, input.data.generation);
-    if (!target) return c.json({ error: "Phone control is unavailable" }, 409);
+    if (!target)
+      return c.json({ error: "Phone control is unavailable", code: "CONTROL_UNAVAILABLE" }, 409);
     const acknowledged = await bestEffort(
       "confirm manual phone control with its gateway",
       deps.devices.setPhoneManualControl(target, action, c.req.raw.signal),
     );
-    if (!acknowledged) return c.json({ error: "The phone gateway has not confirmed control" }, 409);
+    if (!acknowledged) {
+      if (input.data.action === "hold" && input.data.bindingId) {
+        await bestEffort(
+          "release an unconfirmed phone snapshot hold",
+          deps.devices.setPhoneManualControl(target, "release", AbortSignal.timeout(3000)),
+        );
+        await releaseManualPhoneControl(prisma, target, target.generation);
+      }
+      return c.json({ error: "The phone gateway has not confirmed control" }, 409);
+    }
     if (action === "release") {
       const released = await releaseManualPhoneControl(prisma, target, target.generation);
       if (released.count !== 1) return c.json({ error: "Phone control changed" }, 409);
@@ -171,7 +190,15 @@ export function mountPhoneControlRoutes(
       actor.userId,
       input.data.generation,
     );
-    if (!target) return c.json({ error: "Phone control is unavailable" }, 409);
+    if (!target)
+      return c.json({ error: "Phone control is unavailable", code: "CONTROL_UNAVAILABLE" }, 409);
+    if (
+      input.data.bindingId &&
+      (target.bindingId !== input.data.bindingId ||
+        !(await renewLivePhoneControl(prisma, target, target.generation, SNAPSHOT_IDLE_MS)).count)
+    ) {
+      return c.json({ error: "Phone control is unavailable", code: "CONTROL_UNAVAILABLE" }, 409);
+    }
     // The gateway's own reason (an app outside the binding, a busy phone) is what the owner
     // needs to see, so it reaches them instead of a generic failure.
     let frame: Awaited<ReturnType<typeof deps.devices.phoneManualPreview>>;
@@ -207,7 +234,8 @@ export function mountPhoneControlRoutes(
       actor.userId,
       input.data.generation,
     );
-    if (!target) return c.json({ error: "Phone control is unavailable" }, 409);
+    if (!target)
+      return c.json({ error: "Phone control is unavailable", code: "CONTROL_UNAVAILABLE" }, 409);
     const result = await bestEffort(
       "apply the manual phone projection action",
       deps.devices.phoneManualApply(

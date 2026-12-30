@@ -37,3 +37,24 @@ pnpm --filter @rakazo/mobile test:e2e -- \
 Run **Actions → mobile Android screenshots → Run workflow** to build the app, seed an isolated fake
 workspace, capture light and dark Android emulator views, upload diagnostics for seven days, and publish a
 persistent gallery beside the Playwright reports.
+
+## Bot phone on the iOS Simulator
+
+On a Mac with the project’s supported Xcode, run the same API and paired Android gateway used
+for the Android test. From the workspace, run `pnpm --filter @rakazo/mobile ios` with a booted
+iPhone simulator. Choose the test server on sign-in. The unsigned simulator build in
+`.github/workflows/mobile-ios-simulator.yml` can also be installed with
+`xcrun simctl install booted /path/to/Rakazo.app` and launched with
+`xcrun simctl launch booted com.rakazo.app`.
+
+1. Open a bot’s profile, choose **Edit → Advanced → Device → Phone**, save a paired phone, and return.
+   Open **Phone** and compare **Bound apps** to the same bot on web.
+2. Verify that a touch in the live preview leaves the target unchanged. Take control, tap and
+   swipe, then test **Phone back** and **Phone home**. Release it and take control from web.
+3. Choose **Use snapshots**, take control and enable touch. Try the same actions and refresh.
+   Move the app into the background, take control from web, and return to the app. Verify it
+   opens read-only. Repeat with the gateway offline, then reconnect and retry.
+4. Unbind from web while the app is viewing the phone. Return to the bot’s profile and verify
+   it offers **Computer**. Repeat the phone screen check in dark appearance.
+
+Record the simulator model, OS and result separately from Android device and iPhone hardware results.

@@ -286,13 +286,18 @@ export function acquireManualPhoneControl(
   prisma: PrismaClient,
   deviceId: string,
   userId: string,
-  live = false,
+  options: { live?: boolean; bindingId?: string } = {},
 ) {
   return runAsSystem("take manual control of a paired phone", () =>
     prisma.$transaction(async (tx) => {
       if (!(await lockPhonePairing(tx, deviceId, userId))) return;
       const binding = await tx.phoneBinding.findFirst({
-        where: { deviceId, userId, bot: { userId, archivedAt: null } },
+        where: {
+          deviceId,
+          userId,
+          ...(options.bindingId && { id: options.bindingId }),
+          bot: { userId, archivedAt: null },
+        },
         select: { id: true, botId: true, spaceId: true },
       });
       if (!binding) return;
@@ -302,8 +307,11 @@ export function acquireManualPhoneControl(
       // A connected live viewer keeps exclusive control until it releases or expires.
       if (current?.holder === "manual" && current.expiresAt && current.expiresAt > new Date())
         return;
+      if (options.bindingId && !options.live && current?.holder === "manual" && !current.expiresAt)
+        return;
       const generation =
-        !live &&
+        !options.live &&
+        !options.bindingId &&
         current?.holder === "manual" &&
         !current.expiresAt &&
         current.bindingId === binding.id
@@ -314,7 +322,11 @@ export function acquireManualPhoneControl(
         holder: "manual",
         bindingId: binding.id,
         generation,
-        expiresAt: live ? new Date(Date.now() + 30_000) : null,
+        expiresAt: options.live
+          ? new Date(Date.now() + 30_000)
+          : options.bindingId
+            ? new Date(Date.now() + SNAPSHOT_IDLE_MS)
+            : null,
       };
       await tx.phoneControlLease.upsert({
         where: { deviceId },
@@ -362,10 +374,13 @@ export async function readManualPhoneControl(
   });
 }
 
+export const SNAPSHOT_IDLE_MS = 5 * 60_000;
+
 export function renewLivePhoneControl(
   prisma: PrismaClient,
   target: PhoneControlTarget,
   generation: number,
+  timeoutMs = 30_000,
 ) {
   return runAsSystem("renew a watched phone control session", () =>
     prisma.phoneControlLease.updateMany({
@@ -376,7 +391,7 @@ export function renewLivePhoneControl(
         generation,
         expiresAt: { gt: new Date() },
       },
-      data: { expiresAt: new Date(Date.now() + 30_000) },
+      data: { expiresAt: new Date(Date.now() + timeoutMs) },
     }),
   );
 }

@@ -356,6 +356,7 @@ function profileRpc(
       throw new Error("unexpected routines/remove");
     },
     history = async () => ({ runs: [], nextCursor: null }),
+    phone = false,
     computer = async () => ({ state: "stopped" }),
   }: {
     bot?: () => Promise<unknown>;
@@ -364,6 +365,7 @@ function profileRpc(
     removeRoutine?: (input: { routineId: string }) => Promise<unknown>;
     history?: (input: { routineId: string; before?: unknown }) => Promise<unknown>;
     computer?: () => Promise<unknown>;
+    phone?: boolean;
   } = {},
 ) {
   rpc.mockImplementation((procedure: string, input: never) => {
@@ -373,6 +375,8 @@ function profileRpc(
     if (procedure === "routines/update") return updateRoutine(input);
     if (procedure === "routines/remove") return removeRoutine(input);
     if (procedure === "routines/history") return history(input);
+    if (procedure === "devices/emulatorBindingForBot")
+      return Promise.resolve(phone ? { deviceId: "phone-fixture", botId: fixtureBot.id } : null);
     if (procedure === "computer/status") return computer();
     return Promise.reject(new Error(`unexpected ${procedure}`));
   });
@@ -382,6 +386,17 @@ const listCalls = () => rpc.mock.calls.filter(([procedure]) => procedure === "ro
 const routinesRow = () => button("Routines");
 
 describe("bot profile", () => {
+  it("opens a bound phone without requesting the bot's computer", async () => {
+    profileRpc(async () => [], { phone: true });
+    await render(createElement(BotProfile));
+    button("Phone").click();
+    expect(push).toHaveBeenCalledWith({
+      pathname: "/phone",
+      params: { botId: fixtureBot.id, name: fixtureBot.name },
+    });
+    expect(rpc.mock.calls.some(([path]) => path === "computer/status")).toBe(false);
+  });
+
   it("links the bot's settings and features in order of priority", async () => {
     profileRpc(async () => [], { bot: async () => ({ ...fixtureBot, meetingsEnabled: true }) });
     await render(createElement(BotProfile));

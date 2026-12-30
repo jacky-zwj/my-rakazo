@@ -100,7 +100,10 @@ async function follow(signal: AbortSignal) {
             void refreshRpcQueriesAfterInFlight("botAvatars/generation");
           if (kind === "capabilities") refreshCapabilities();
           if (kind === "browserRouting") void refreshRpcQueries("spaceSettings/browser");
-          if (kind === "pairedDevices") void refreshRpcQueries("devices/emulatorBinding");
+          if (kind === "pairedDevices") {
+            void refreshRpcQueriesAfterInFlight("devices/emulatorBinding");
+            void refreshRpcQueriesAfterInFlight("devices/emulatorBindingForBot");
+          }
           if (kind === "runs") {
             invalidateWatchChat();
             void refreshRpcQueries("mail/threads");

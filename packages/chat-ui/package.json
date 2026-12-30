@@ -20,6 +20,8 @@
     "./model-discovery": "./src/use-compatible-model-discovery.ts",
     "./native": "./src/markdown.native.tsx",
     "./tool-question": "./src/use-tool-question.ts",
+    "./phone-live-session": "./src/phone/live-session.ts",
+    "./phone-live-video": "./src/phone/live-video.tsx",
     "./phone-takeover-preview": "./src/phone-takeover-preview.ts",
     "./page-comment": "./src/use-page-comment.ts",
     "./page-state": "./src/page-state.ts",

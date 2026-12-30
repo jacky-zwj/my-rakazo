@@ -89,6 +89,7 @@ export const emulatorBindingView = z.strictObject({
   state: z.enum(["ready", "other_space", "gateway_unavailable", "needs_model"]),
   bindingId: z.uuid().nullable(),
   botId: Id.nullable(),
+  appNames: z.array(appName).optional(),
   bots: z.array(z.object({ id: Id, name: z.string() })),
   model: z.object({ key: z.string(), label: z.string() }).nullable(),
   /** The paired emulator's id, for the owner's projection panel control endpoints. */
