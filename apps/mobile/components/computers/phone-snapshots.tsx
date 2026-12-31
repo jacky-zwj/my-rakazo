@@ -2,6 +2,12 @@ import { useLingui } from "@lingui/react/macro";
 import { usePhoneTakeover } from "@rakazo/chat-ui/phone-takeover-preview";
 import type { PhoneTakeoverAction, PhoneTakeoverScreenFrame } from "@rakazo/contracts";
 import { phoneActionResult, phoneTakeoverScreenFrame } from "@rakazo/contracts";
+import {
+  phoneControlFeedback,
+  phoneControlLabel,
+  phoneControlUnavailable,
+  phoneSnapshotUnavailable,
+} from "@rakazo/i18n/approval-action";
 import { bestEffort } from "@rakazo/logging/best-effort";
 import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
@@ -9,11 +15,17 @@ import { errorText } from "../../lib/api/user-error";
 import type { PhoneConnection } from "../../lib/computers/phone-control";
 import { PhoneControlLost } from "../../lib/computers/phone-control";
 import { useSave } from "../../lib/query/query";
-import { PhoneSnapshotControls } from "../cards/phone-snapshot-controls";
+import { PhoneTakeoverSurface } from "../cards/PhoneTakeoverSurface";
 import { NativeActionButton } from "../native/native-action-button";
-import { SettingsRow } from "../settings/settings-group";
+import { PhoneButton, PhoneToolbar } from "./phone-toolbar";
 
-export function PhoneSnapshots({ connection }: { connection: PhoneConnection }) {
+export function PhoneSnapshots({
+  connection,
+  live,
+}: {
+  connection: PhoneConnection;
+  live: () => void;
+}) {
   const { t } = useLingui();
   const takeover = usePhoneTakeover();
   const held = useRef<number | null>(null);
@@ -104,23 +116,80 @@ export function PhoneSnapshots({ connection }: { connection: PhoneConnection }) 
     }
     if (mounted.current) await refresh();
   }
+  const preview = takeover.present({ data: frame, isFetching: busy, isError: !!error }, busy);
+  const status =
+    error ||
+    (takeover.feedback
+      ? phoneControlFeedback(takeover.feedback)
+      : preview.warning
+        ? takeover.interactive
+          ? phoneControlUnavailable()
+          : phoneSnapshotUnavailable()
+        : busy
+          ? t`Loading…`
+          : undefined);
   return (
-    <View>
-      <NativeActionButton
-        fill
-        label={takeover.opened ? t`Release control` : t`Take control`}
-        disabled={busy}
-        onPress={() => void run(takeover.opened ? release : open)}
-      />
-      {takeover.opened && (
-        <PhoneSnapshotControls
-          takeover={takeover}
-          presentation={takeover.present({ data: frame, isFetching: busy, isError: !!error }, busy)}
-          refresh={() => void run(refresh)}
-          applyAction={(action) => void run(() => apply(action))}
+    <View style={{ flex: 1 }}>
+      {preview.frame.status === "ready" && (
+        <PhoneTakeoverSurface
+          fullscreen
+          frame={preview.frame}
+          onAction={
+            preview.controlFrame && !busy ? (action) => run(() => apply(action)) : undefined
+          }
         />
       )}
-      {error && <SettingsRow title={error} />}
+      <PhoneToolbar status={status}>
+        {preview.controlFrame && (
+          <>
+            <PhoneButton
+              accessibilityLabel={t`Phone back`}
+              ios="arrow.uturn.backward"
+              android="return-up-back-outline"
+              disabled={busy}
+              onPress={() => run(() => apply({ kind: "back" }))}
+            />
+            <PhoneButton
+              accessibilityLabel={t`Phone home`}
+              ios="house"
+              android="home-outline"
+              disabled={busy}
+              onPress={() => run(() => apply({ kind: "home" }))}
+            />
+          </>
+        )}
+        <NativeActionButton
+          fill={false}
+          label={takeover.opened ? t`Release control` : t`Take control`}
+          disabled={busy}
+          onPress={() => run(takeover.opened ? release : open)}
+        />
+        {takeover.opened && (
+          <>
+            <PhoneButton
+              accessibilityLabel={phoneControlLabel()}
+              ios="hand.point.up.left"
+              android="hand-left-outline"
+              disabled={busy}
+              selected={!!takeover.interactive}
+              onPress={() => takeover.setInteractive(!takeover.interactive)}
+            />
+            <PhoneButton
+              accessibilityLabel={t`Refresh snapshot`}
+              ios="arrow.clockwise"
+              android="refresh-outline"
+              disabled={busy}
+              onPress={() => run(refresh)}
+            />
+          </>
+        )}
+        <PhoneButton
+          accessibilityLabel={t`Live screen`}
+          ios="play.rectangle"
+          android="videocam-outline"
+          onPress={live}
+        />
+      </PhoneToolbar>
     </View>
   );
 }

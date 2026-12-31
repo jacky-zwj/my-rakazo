@@ -97,10 +97,12 @@ function LivePhone({
           <Trans>Connecting to phone…</Trans>
         </p>
       )}
-      {(status === "busy" || status === "failed") && (
+      {(status === "busy" || status === "failed" || status === "projection_active") && (
         <p role="status">
           {status === "busy" ? (
             <Trans>Phone is in use</Trans>
+          ) : status === "projection_active" ? (
+            <Trans>Close the projection on the target phone, then try again.</Trans>
           ) : (
             <Trans>Live phone screen unavailable</Trans>
           )}
@@ -119,7 +121,7 @@ function LivePhone({
               {key === "back" ? <Trans>Phone back</Trans> : <Trans>Phone home</Trans>}
             </Button>
           ))}
-        {(status === "busy" || status === "failed") && (
+        {(status === "busy" || status === "failed" || status === "projection_active") && (
           <>
             <Button size="sm" onClick={retry}>
               <Trans>Retry</Trans>

@@ -16,13 +16,16 @@ const styles = StyleSheet.create({
 export function PhoneTakeoverSurface({
   frame,
   onAction,
+  fullscreen = false,
 }: {
   frame: { uri: string; width: number; height: number };
+  fullscreen?: boolean;
   onAction?: (action: PhoneTakeoverAction) => void;
 }) {
   const { t } = useLingui();
-  const [availableWidth, setAvailableWidth] = useState(0);
-  const width = Math.min(availableWidth, (360 * frame.width) / frame.height);
+  const [available, setAvailable] = useState({ width: 0, height: 0 });
+  const heightLimit = fullscreen ? available.height : 360;
+  const width = Math.min(available.width, (heightLimit * frame.width) / frame.height);
   const height = (width * frame.height) / frame.width;
   const gestures = Gesture.Race(
     Gesture.Tap()
@@ -53,13 +56,17 @@ export function PhoneTakeoverSurface({
       accessibilityLabel={t`Android emulator snapshot`}
       source={{ uri: frame.uri }}
       resizeMode="contain"
-      style={[styles.image, { width, height }]}
+      style={[!fullscreen && styles.image, { width, height }]}
     />
   );
   return (
     <View
-      style={styles.surface}
-      onLayout={({ nativeEvent }) => setAvailableWidth(nativeEvent.layout.width)}
+      style={
+        fullscreen ? { flex: 1, alignItems: "center", justifyContent: "center" } : styles.surface
+      }
+      onLayout={({ nativeEvent: { layout } }) =>
+        setAvailable({ width: layout.width, height: layout.height })
+      }
     >
       {onAction ? <GestureDetector gesture={gestures}>{image}</GestureDetector> : image}
     </View>

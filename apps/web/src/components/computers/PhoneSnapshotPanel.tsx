@@ -4,6 +4,7 @@ import {
   usePhoneTakeover,
 } from "@rakazo/chat-ui/phone-takeover-preview";
 import type { PhoneActionResult, PhoneTakeoverScreenFrame } from "@rakazo/contracts";
+import { PHONE_PROJECTION_ACTIVE } from "@rakazo/contracts";
 import {
   phoneControlFeedback,
   phoneControlHint,
@@ -134,7 +135,9 @@ export function PhoneSnapshotPanel({ botId }: { botId: string }) {
         // A request cancelled by the hold ending or a newer refresh is not a refusal.
         if (signal.aborted) return null;
         const reason = error instanceof Error ? error.message : String(error);
-        if (lostControl(reason)) releaseAfter(held, reason);
+        if (reason === PHONE_PROJECTION_ACTIVE)
+          releaseAfter(held, t`Close the projection on the target phone, then try again.`);
+        else if (lostControl(reason)) releaseAfter(held, reason);
         else setPreviewError(reason);
         throw error;
       }

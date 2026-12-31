@@ -20311,3 +20311,9 @@ msgstr "零数据保留"
 #: apps/web/src/components/vault/VaultItemEditor.tsx
 msgid "ZIP or postal code"
 msgstr "邮政编码"
+
+msgid "Close the projection on the target phone, then try again."
+msgstr "请先退出被控手机上的投屏页面，再重试。"
+
+msgid "Live screen"
+msgstr "实时投屏"

@@ -19,6 +19,7 @@ import {
 import { KeyboardUnavailable, typeWithKeyboard } from "./keyboard.js";
 import type { LocationProvider, Spawn } from "./mock-location.js";
 import { removeMockLocation, startMockLocation } from "./mock-location.js";
+import { checkProjection } from "./projection-guard.js";
 import {
   PHONE_TEXT_FIXTURE_COMPONENT,
   PHONE_TEXT_FIXTURE_PACKAGE,
@@ -97,7 +98,10 @@ export function createAndroidEmulatorDevice({
   adb = localAdb,
   spawn,
 }: DeviceOptions): PhoneDevice & {
-  observe(signal: AbortSignal, options?: { anyApp?: boolean }): Promise<PhoneObservation>;
+  observe(
+    signal: AbortSignal,
+    options?: { anyApp?: boolean; preview?: boolean },
+  ): Promise<PhoneObservation>;
   setLocation(location: PhoneLocation, signal: AbortSignal): Promise<LocationProvider>;
   clearLocation(signal: AbortSignal): Promise<void>;
 } {
@@ -115,7 +119,7 @@ export function createAndroidEmulatorDevice({
   let observed: { frameId: string; binding: string; pixels: string; anyApp: boolean } | undefined;
   let acting = false;
 
-  async function capture(signal: AbortSignal, anyApp = false) {
+  async function capture(signal: AbortSignal, anyApp = false, preview = false) {
     const id = await androidTransport(adb, target, signal);
     const read = (...args: string[]) => adb(["-t", id, ...args], signal);
     async function foreground(): Promise<string> {
@@ -131,6 +135,7 @@ export function createAndroidEmulatorDevice({
     if (!/^[a-f0-9-]{36}$/u.test(bootId)) throw new Error("Android boot identity is unavailable");
     const foregroundApp = await foreground();
     if (!anyApp) checkObservation?.(foregroundApp);
+    if (preview) await checkProjection(read);
     const image = await read("exec-out", "screencap", "-p");
     const capturedAt = new Date().toISOString();
     const capturedClock = performance.now();
@@ -164,7 +169,10 @@ export function createAndroidEmulatorDevice({
       const id = await androidTransport(adb, target, signal);
       await removeMockLocation(adb, id, signal);
     },
-    async observe(signal: AbortSignal, options?: { anyApp?: boolean }): Promise<PhoneObservation> {
+    async observe(
+      signal: AbortSignal,
+      options?: { anyApp?: boolean; preview?: boolean },
+    ): Promise<PhoneObservation> {
       observed = undefined;
       const anyApp = options?.anyApp === true;
       const {
@@ -173,7 +181,7 @@ export function createAndroidEmulatorDevice({
         binding,
         pixels,
         ...frame
-      } = await capture(signal, anyApp);
+      } = await capture(signal, anyApp, options?.preview);
       const frameId = randomUUID();
       observed = { frameId, binding, pixels, anyApp };
       return { ...frame, frameId, mimeType: "image/png" };

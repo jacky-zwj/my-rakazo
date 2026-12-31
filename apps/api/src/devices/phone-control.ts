@@ -1,5 +1,5 @@
 import type { UserDevices } from "@rakazo/adapters";
-import { phoneTakeoverAction, USER_DEVICE_PATH } from "@rakazo/contracts";
+import { PHONE_PROJECTION_ACTIVE, phoneTakeoverAction, USER_DEVICE_PATH } from "@rakazo/contracts";
 import type { PrismaClient } from "@rakazo/db";
 import {
   acquireManualPhoneControl,
@@ -113,8 +113,14 @@ export function mountPhoneControlRoutes(
         )) {
           await stream.writeln(JSON.stringify({ sdp }));
         }
-      } catch {
-        if (!signal.aborted) await stream.writeln(JSON.stringify({ error: "offline" }));
+      } catch (cause) {
+        if (!signal.aborted) {
+          const error =
+            cause instanceof Error && cause.message === PHONE_PROJECTION_ACTIVE
+              ? "projection_active"
+              : "offline";
+          await stream.writeln(JSON.stringify({ error }));
+        }
       } finally {
         stop.abort();
         clearTimeout(timer);

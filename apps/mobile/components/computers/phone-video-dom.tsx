@@ -18,7 +18,20 @@ export default function PhoneVideoDom({
     [],
   );
   return (
-    <div style={{ position: "fixed", top: 0, right: 0, bottom: 0, left: 0, background: "black" }}>
+    <div
+      style={{
+        position: "fixed",
+        top: 0,
+        right: 0,
+        bottom: 0,
+        left: 0,
+        background: "black",
+        touchAction: "none",
+        overscrollBehavior: "none",
+        userSelect: "none",
+        WebkitUserSelect: "none",
+      }}
+    >
       <PhoneVideo {...props} keys={keys} />
     </div>
   );

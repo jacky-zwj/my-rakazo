@@ -902,7 +902,16 @@ function LayoutContent() {
                         name="collections/index"
                         options={glassHeaderOptions(t`Lists`)}
                       />
-                      <Stack.Screen name="phone" options={{ title: t`Phone` }} />
+                      <Stack.Screen
+                        name="phone"
+                        options={{
+                          headerShown: false,
+                          gestureEnabled: false,
+                          presentation: "fullScreenModal",
+                          statusBarHidden: true,
+                          navigationBarHidden: true,
+                        }}
+                      />
                       <Stack.Screen name="computer" options={{ title: t`Computer` }} />
                       <Stack.Screen
                         name="image"

@@ -20,6 +20,7 @@ const frame = Buffer.from(
 function fixture(waitForWrite?: () => Promise<void>) {
   let foreground = "com.android.settings";
   let olderAndroid = false;
+  let projection = false;
   let transport = "11";
   let currentFrame = frame;
   let allow = true;
@@ -34,6 +35,8 @@ function fixture(waitForWrite?: () => Promise<void>) {
     if (args.includes("emu")) return Buffer.from(`${target.avd}\nOK`);
     if (args[1] !== transport) throw new Error("Disconnected");
     if (args.includes("getprop")) return Buffer.from("1");
+    if (args.includes("broadcast"))
+      return Buffer.from(`Broadcast completed: result=${projection ? 19873 : 0}`);
     if (args.includes("cat")) return Buffer.from("043a3f64-0b5a-41b9-9f32-ea3136722232");
     if (args.includes("dumpsys"))
       return Buffer.from(
@@ -55,6 +58,9 @@ function fixture(waitForWrite?: () => Promise<void>) {
     writes,
     changeApp: () => {
       foreground = "com.android.launcher3";
+    },
+    setProjection: (visible: boolean) => {
+      projection = visible;
     },
     useOlderAndroid: () => {
       olderAndroid = true;
@@ -86,6 +92,14 @@ it("observes an AVD, then injects a bounded tap on that same transport", async (
     await device.act(observation.frameId, { kind: "tap", point: { x: 999, y: 999 } }, signal),
   ).toEqual({ status: "applied" });
   expect(writes).toEqual([["-t", "11", "shell", "input", "tap", "0", "0"]]);
+});
+
+it("refuses a snapshot of an open viewer and resumes when the viewer closes", async () => {
+  const { device, setProjection } = fixture();
+  setProjection(true);
+  await expect(device.observe(signal, { preview: true })).rejects.toThrow("Close the projection");
+  setProjection(false);
+  expect((await device.observe(signal, { preview: true })).image).toEqual(frame);
 });
 
 it("finds the foreground app on Android releases that only print mResumedActivity", async () => {

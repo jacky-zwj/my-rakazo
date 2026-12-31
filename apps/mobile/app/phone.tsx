@@ -1,25 +1,34 @@
 import { useLingui } from "@lingui/react/macro";
-import { useIsFocused, useLocalSearchParams } from "expo-router";
+import { requireOptionalNativeModule } from "expo-modules-core";
+import { useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useState } from "react";
+import { Alert, View } from "react-native";
 import { PhoneProjection } from "../components/computers/phone-projection";
-import { SettingsGroup, SettingsRow } from "../components/settings/settings-group";
-import { SettingsScreen } from "../components/settings/settings-screen";
+import { PhoneButton, PhoneToolbar } from "../components/computers/phone-toolbar";
 import { LoadFailure } from "../components/ui/load-failure";
 import { LoadingIndicator } from "../components/ui/loading-indicator";
 import type { PhoneConnection } from "../lib/computers/phone-control";
 import { phoneConnection } from "../lib/computers/phone-control";
 import { useBotPhoneBinding } from "../lib/computers/use-bot-phone-binding";
+import { useMobileTokens } from "../lib/native/native";
 import { useAppForeground } from "../lib/platform/app-foreground";
+
+const projectionMarker = requireOptionalNativeModule<{ start(): void; stop(): void }>(
+  "RakazoPhoneProjection",
+);
 
 export default function Phone() {
   const { t } = useLingui();
   const { botId = "" } = useLocalSearchParams<{ botId?: string }>();
   const binding = useBotPhoneBinding(botId);
+  const router = useRouter();
+  const tokens = useMobileTokens();
   const focused = useIsFocused();
   const foreground = useAppForeground();
   const view = binding.data;
+  const apps = view?.botId === botId && !binding.isError ? view.appNames : undefined;
   return (
-    <SettingsScreen>
+    <View style={{ flex: 1, justifyContent: "center", backgroundColor: tokens.background }}>
       {binding.isError ? (
         <LoadFailure message={t`Could not load`} onRetry={() => void binding.refetch()} />
       ) : binding.isPending ? (
@@ -41,14 +50,23 @@ export default function Phone() {
           />
         )
       )}
-      {!binding.isError && view?.botId === botId && view.appNames && (
-        <SettingsGroup label={t`Bound apps`}>
-          {view.appNames.map((name) => (
-            <SettingsRow key={name} title={name} />
-          ))}
-        </SettingsGroup>
-      )}
-    </SettingsScreen>
+      <PhoneToolbar top>
+        <PhoneButton
+          accessibilityLabel={t`Close`}
+          ios="xmark"
+          android="close"
+          onPress={() => (router.canGoBack() ? router.back() : router.replace("/"))}
+        />
+        {apps?.length ? (
+          <PhoneButton
+            accessibilityLabel={t`Bound apps`}
+            ios="square.grid.2x2"
+            android="apps-outline"
+            onPress={() => Alert.alert(t`Bound apps`, apps.join("\n"))}
+          />
+        ) : null}
+      </PhoneToolbar>
+    </View>
   );
 }
 function ConnectedPhone({
@@ -64,6 +82,10 @@ function ConnectedPhone({
   const [connection, setConnection] = useState<PhoneConnection>();
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    projectionMarker?.start();
+    return () => projectionMarker?.stop();
+  }, []);
   useEffect(() => {
     let active = true;
     setFailed(false);

@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { Id } from "../ids.js";
 
+export const PHONE_PROJECTION_ACTIVE = "Close the projection on the target phone, then try again.";
+
 export const PHONE_NAVIGATION_TOOL = "phone_task";
 export const PHONE_TAKEOVER_EFFECT = "phone_takeover";
 

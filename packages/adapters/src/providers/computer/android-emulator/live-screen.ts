@@ -12,6 +12,7 @@ import { z } from "zod";
 import type { AndroidEmulatorTarget } from "./adb.js";
 import { androidTransport, localAdb } from "./adb.js";
 import { h264Payloads } from "./h264.js";
+import { checkProjection } from "./projection-guard.js";
 
 const version = "3.3.4";
 const serverName = `scrcpy-server-v${version}`;
@@ -87,6 +88,7 @@ export async function* liveScreen(
     throw new Error("Invalid scrcpy server");
   const transport = await androidTransport(localAdb, target, signal);
   const adb = (...args: string[]) => localAdb(["-t", transport, ...args], signal);
+  await checkProjection(adb);
   const remote = `/data/local/tmp/${serverName}.jar`;
   await adb("push", jar, remote);
   const rtc = await import("werift");

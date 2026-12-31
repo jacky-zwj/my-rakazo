@@ -277,10 +277,10 @@ export function createAndroidEmulatorGateway(options: AndroidGatewayOptions) {
         // A projection without a run is the owner's own hold: its frames go only to the
         // owner, so they are not limited to the binding's apps.
         const anyApp = request.runId === undefined;
-        const { image, width, height, frameId } = await device.observe(
-          signal,
-          anyApp ? { anyApp: true } : undefined,
-        );
+        const { image, width, height, frameId } = await device.observe(signal, {
+          anyApp,
+          preview: true,
+        });
         signal.throwIfAborted();
         if (control !== manual)
           throw new PhoneGatewayRefusal("CONFLICT", "Phone control changed during preview");

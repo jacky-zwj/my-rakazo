@@ -49,14 +49,16 @@ Turn off **Haptics** in Settings if you don't want touch feedback.
 
 ## View and control a bot’s phone
 
-On Android or iOS, open the bot’s chat and tap its name, then **Phone**. The live screen starts
-in view-only mode. **Take control** enables touch, **Phone back** and **Phone home** on the
+On Android or iOS, open the bot’s chat and tap its name, then **Phone**. The live screen opens full screen in view-only mode. The floating controls let you close the
+projection, show **Bound apps** or switch to snapshots. **Take control** enables touch, **Phone back** and **Phone home** on the
 connected Android device. **Release control** hands it back. The app closes the connection when
 you leave the screen or go into the background.
 
 Choose **Use snapshots** if the live stream cannot connect. Take control to get a snapshot,
 then turn on **Control phone here** to tap or swipe. Refresh after an uncertain action before
 deciding whether to try it again. **Bound apps** lists the names saved when the phone was bound.
+
+The Android gateway checks for an open Rakazo projection on the target before starting a live stream or capturing a manual snapshot. Close that view and retry. Other Rakazo screens can still be shared. Update both the gateway and the Android app on the target for this check.
 
 To choose the device, open **Edit → Advanced** on the bot’s profile, change **Device** to **Phone**, select a
 paired phone and save. Pair a device in the computer settings first if the list is empty.

@@ -1,5 +1,5 @@
 import { t } from "@lingui/core/macro";
-import { USER_DEVICE_PATH } from "@rakazo/contracts";
+import { PHONE_PROJECTION_ACTIVE, USER_DEVICE_PATH } from "@rakazo/contracts";
 import { readBoundedJsonResponse, requestDeadline } from "@rakazo/core";
 import { fetch as streamFetch } from "expo/fetch";
 import { captureApiRequestContext, rejectAccountSession } from "../api/api";
@@ -47,6 +47,13 @@ export async function phoneConnection(deviceId: string, bindingId: string) {
             result.code === "CONTROL_UNAVAILABLE"
           )
             throw new PhoneControlLost(t`Phone unavailable`);
+          if (
+            result &&
+            typeof result === "object" &&
+            "error" in result &&
+            result.error === PHONE_PROJECTION_ACTIVE
+          )
+            throw new Error(t`Close the projection on the target phone, then try again.`);
           throw new Error(
             result &&
               typeof result === "object" &&

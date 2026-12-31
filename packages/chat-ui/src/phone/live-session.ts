@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 
-type PhoneLiveStatus = "connecting" | "live" | "failed" | "busy";
+type PhoneLiveStatus = "connecting" | "live" | "failed" | "busy" | "projection_active";
+
+class ProjectionActive extends Error {}
 
 /** The response stays open after the answer. EOF also ends the gateway's live lease. */
 export async function readPhoneSignal(response: Response, onAnswer: (sdp: string) => void) {
@@ -18,6 +20,7 @@ export async function readPhoneSignal(response: Response, onAnswer: (sdp: string
         const line = buffer.slice(0, end).trim();
         if (line) {
           const reply = JSON.parse(line);
+          if (reply.error === "projection_active") throw new ProjectionActive();
           if (typeof reply.sdp !== "string" || !reply.sdp || reply.sdp.length > 65536)
             throw new Error("Invalid phone answer");
           onAnswer(reply.sdp);
@@ -38,7 +41,7 @@ export function usePhoneLive(post: (sdp: string, signal: AbortSignal) => Promise
   const active = useRef<AbortController | null>(null);
   const offered = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  function finish(state: "failed" | "busy") {
+  function finish(state: "failed" | "busy" | "projection_active") {
     if (!active.current || active.current.signal.aborted) return;
     active.current.abort();
     clearTimeout(timer.current);
@@ -68,8 +71,11 @@ export function usePhoneLive(post: (sdp: string, signal: AbortSignal) => Promise
       await readPhoneSignal(response, (sdp) => {
         if (!signal.aborted) setAnswer(sdp);
       });
-    } catch {
-      /* A closed connection and a signaling error both end this session. */
+    } catch (error) {
+      if (error instanceof ProjectionActive) {
+        if (!signal.aborted) finish("projection_active");
+        return;
+      }
     }
     if (!signal.aborted) finish("failed");
   }

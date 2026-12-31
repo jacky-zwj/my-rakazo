@@ -58,6 +58,15 @@ Before submission, verify the production API, account deletion, sign-in,
 notifications, store privacy answers, age rating, screenshots, support page,
 and review account on a physical device.
 
+## Check phone control on an iOS simulator
+
+On a Mac with Xcode and an installed iPhone simulator, start the API and a paired Android
+gateway. From `apps/mobile`, run `pnpm exec expo run:ios --device` and select the simulator.
+Sign in, open the bot’s profile, and tap **Phone**. Check **Bound apps**, take control in
+snapshot mode, and send a swipe. Switch to **Live screen** and test horizontal swipes and
+the floating back and home buttons. Open the projection on the Android target itself,
+then retry from iOS. Close the target’s projection and retry again to confirm recovery.
+
 ## Release
 
 Bump `expo.version` in `apps/mobile/app.json` when native code changes (see
