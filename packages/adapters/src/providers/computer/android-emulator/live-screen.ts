@@ -81,6 +81,7 @@ export async function* liveScreen(
   offer: string,
   signal: AbortSignal,
   canControl: () => boolean,
+  fromHome?: true,
 ) {
   const jar = join(homedir(), ".cache", "rakazo", "phone", serverName);
   const bytes = await readFile(jar);
@@ -88,7 +89,7 @@ export async function* liveScreen(
     throw new Error("Invalid scrcpy server");
   const transport = await androidTransport(localAdb, target, signal);
   const adb = (...args: string[]) => localAdb(["-t", transport, ...args], signal);
-  await checkProjection(adb);
+  await checkProjection(adb, fromHome ? canControl : undefined);
   const remote = `/data/local/tmp/${serverName}.jar`;
   await adb("push", jar, remote);
   const rtc = await import("werift");

@@ -54,11 +54,13 @@ projection, show **Bound apps** or switch to snapshots. **Take control** enables
 connected Android device. **Release control** hands it back. The app closes the connection when
 you leave the screen or go into the background.
 
+Web, Android and iOS try a direct video connection first. When the first video frame cannot reach the viewer, they can stream display updates and send touch commands through the same public HTTPS endpoint used to sign in. Update the API, the paired phone gateway and the viewer for this fallback. The reverse proxy must forward streaming responses without buffering. The Android gateway uses Platform Tools and the target’s built-in screen recorder.
+
 Choose **Use snapshots** if the live stream cannot connect. Take control to get a snapshot,
 then turn on **Control phone here** to tap or swipe. Refresh after an uncertain action before
 deciding whether to try it again. **Bound apps** lists the names saved when the phone was bound.
 
-The Android gateway checks for an open Rakazo projection on the target before starting a live stream or capturing a manual snapshot. Close that view and retry. Other Rakazo screens can still be shared. Update both the gateway and the Android app on the target for this check.
+The Android gateway checks for an open Rakazo projection on the target before starting a live stream or capturing a manual snapshot. Choose **Take control from home screen** to open the target’s Android launcher and continue, or close the projection on the target and retry. If another session holds control, the live screen reconnects in view-only mode. Choose **Take control** once the other session releases it. Update both the gateway and the Android app on the target for this check.
 
 To choose the device, open **Edit → Advanced** on the bot’s profile, change **Device** to **Phone**, select a
 paired phone and save. Pair a device in the computer settings first if the list is empty.

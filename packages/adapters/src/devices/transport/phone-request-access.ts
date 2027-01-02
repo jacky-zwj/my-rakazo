@@ -64,11 +64,12 @@ export async function phoneRequestAllowed(
     return Boolean(device);
   }
   const { bindingId, botId, spaceId } = request;
-  if (request.method === "phoneLive" && request.generation !== undefined) {
+  const live = request.method === "phoneLive" || request.method === "phoneDisplayStream";
+  if (live && request.generation !== undefined) {
     const target = await readManualPhoneControl(prisma, deviceId, userId, request.generation);
     return target?.bindingId === bindingId && target.botId === botId && target.spaceId === spaceId;
   }
-  if (request.method === "phoneCheck" || request.method === "phoneLive") {
+  if (request.method === "phoneCheck" || live) {
     const binding = await readEmulatorCheckBinding(prisma, userId, deviceId);
     return (
       binding?.bindingId === bindingId && binding.botId === botId && binding.spaceId === spaceId

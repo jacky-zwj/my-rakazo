@@ -52,6 +52,19 @@ export const phoneScreenFrame = z.strictObject({
   width: z.number().int().positive().max(8192),
   height: z.number().int().positive().max(8192),
 });
+// Bounded JPEG frames carried by the authenticated phone gateway stream.
+export const phoneDisplayFrame = z.strictObject({
+  image: z
+    .string()
+    .min(1)
+    .max(768 * 1024)
+    .base64(),
+  width: z.int().positive().max(720),
+  height: z.int().positive().max(720),
+  frameId: z.uuid().optional(),
+});
+export type PhoneDisplayFrame = z.infer<typeof phoneDisplayFrame>;
+
 export const phoneTakeoverScreenFrame = phoneScreenFrame.extend({ frameId: z.uuid().optional() });
 export type PhoneTakeoverScreenFrame = z.infer<typeof phoneTakeoverScreenFrame>;
 

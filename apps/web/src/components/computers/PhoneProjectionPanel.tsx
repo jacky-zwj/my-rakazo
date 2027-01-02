@@ -1,10 +1,11 @@
 import { Trans } from "@lingui/react/macro";
-import { usePhoneLive } from "@rakazo/chat-ui/phone-live-session";
+import { usePhoneLive, usePhoneLiveMode } from "@rakazo/chat-ui/phone-live-session";
 import type { PhoneLiveKeys } from "@rakazo/chat-ui/phone-live-video";
 import { PhoneVideo } from "@rakazo/chat-ui/phone-live-video";
 import { Button, Disclosure } from "@rakazo/ui-web";
 import { useRef, useState } from "react";
 import { boundPhone, useBotPhoneBinding } from "../../lib/computers/bot-phone-binding";
+import { PhoneTakeoverSurface } from "../messages/PhoneTakeoverSurface";
 import { PhoneSnapshotPanel } from "./PhoneSnapshotPanel";
 
 export function PhoneProjectionPanel({ botId }: { botId: string }) {
@@ -42,18 +43,15 @@ export function PhoneProjectionPanel({ botId }: { botId: string }) {
 }
 
 function Projection({ deviceId, botId }: { deviceId: string; botId: string }) {
-  const [control, setControl] = useState(false);
-  const [retry, setRetry] = useState(0);
+  const mode = usePhoneLiveMode();
   const [snapshots, setSnapshots] = useState(false);
   if (snapshots) return <PhoneSnapshotPanel botId={botId} />;
   return (
     <LivePhone
-      key={`${control}:${retry}`}
+      key={mode.key}
       deviceId={deviceId}
       botId={botId}
-      control={control}
-      toggle={() => setControl(!control)}
-      retry={() => setRetry(retry + 1)}
+      mode={mode}
       snapshots={() => setSnapshots(true)}
     />
   );
@@ -61,30 +59,52 @@ function Projection({ deviceId, botId }: { deviceId: string; botId: string }) {
 function LivePhone({
   deviceId,
   botId,
-  control,
-  toggle,
-  retry,
+  mode,
   snapshots,
 }: {
   deviceId: string;
   botId: string;
-  control: boolean;
-  toggle: () => void;
-  retry: () => void;
+  mode: ReturnType<typeof usePhoneLiveMode>;
   snapshots: () => void;
 }) {
+  const { control, fromHome } = mode;
   const keys = useRef<PhoneLiveKeys>(null);
-  const { status, ...session } = usePhoneLive((sdp, signal) =>
-    fetch(`/api/devices/${encodeURIComponent(deviceId)}/phone-live`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ sdp, control, botId }),
-      signal,
-    }),
+  const { status, frame, act, ...session } = usePhoneLive(
+    (sdp, signal) =>
+      fetch(`/api/devices/${encodeURIComponent(deviceId)}/phone-live`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          ...(sdp === null ? { transport: "gateway" } : { sdp }),
+          control,
+          botId,
+          fromHome,
+        }),
+        signal,
+      }),
+    mode,
+    (frameId, generation, action, signal) =>
+      fetch(`/api/devices/${encodeURIComponent(deviceId)}/phone-apply`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ frameId, generation, action }),
+        signal,
+      }),
   );
   return (
     <div className="flex flex-col items-start gap-2">
-      {(status === "connecting" || status === "live") && (
+      {status === "live" && frame && (
+        <PhoneTakeoverSurface
+          live
+          frame={{
+            width: frame.width,
+            height: frame.height,
+            uri: "data:image/jpeg;base64," + frame.image,
+          }}
+          onAction={control ? act : undefined}
+        />
+      )}
+      {!mode.gateway && (status === "connecting" || status === "live") && (
         <PhoneVideo
           keys={keys}
           control={control}
@@ -92,9 +112,18 @@ function LivePhone({
           className="max-h-[70vh] rounded-lg bg-black"
         />
       )}
+      {status === "live" && mode.busyView && (
+        <p role="status">
+          <Trans>Phone in use. Viewing only.</Trans>
+        </p>
+      )}
       {status === "connecting" && (
         <p role="status">
-          <Trans>Connecting to phone…</Trans>
+          {session.answer ? (
+            <Trans>Waiting for phone video…</Trans>
+          ) : (
+            <Trans>Connecting to phone…</Trans>
+          )}
         </p>
       )}
       {(status === "busy" || status === "failed" || status === "projection_active") && (
@@ -109,21 +138,31 @@ function LivePhone({
         </p>
       )}
       <div className="flex flex-wrap gap-2">
-        {(status === "live" || control) && (
-          <Button size="sm" onClick={toggle}>
+        {status === "live" && (
+          <Button size="sm" onClick={mode.toggle}>
             {control ? <Trans>Release control</Trans> : <Trans>Take control</Trans>}
           </Button>
         )}
         {control &&
           status === "live" &&
           (["back", "home"] as const).map((key) => (
-            <Button key={key} variant="outline" size="sm" onClick={() => keys.current?.key(key)}>
+            <Button
+              key={key}
+              variant="outline"
+              size="sm"
+              onClick={() => (mode.gateway ? void act({ kind: key }) : keys.current?.key(key))}
+            >
               {key === "back" ? <Trans>Phone back</Trans> : <Trans>Phone home</Trans>}
             </Button>
           ))}
         {(status === "busy" || status === "failed" || status === "projection_active") && (
           <>
-            <Button size="sm" onClick={retry}>
+            {status === "projection_active" && (
+              <Button size="sm" onClick={mode.takeFromHome}>
+                <Trans>Take control from home screen</Trans>
+              </Button>
+            )}
+            <Button size="sm" onClick={mode.retry}>
               <Trans>Retry</Trans>
             </Button>
             <Button variant="outline" size="sm" onClick={snapshots}>

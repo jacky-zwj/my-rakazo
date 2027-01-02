@@ -5,9 +5,11 @@ import type { PointerEvent } from "react";
 import { useRef } from "react";
 
 export function PhoneTakeoverSurface({
+  live = false,
   frame,
   onAction,
 }: {
+  live?: boolean;
   frame: { uri: string; width: number; height: number };
   onAction?: (action: PhoneTakeoverAction) => void;
 }) {
@@ -31,7 +33,7 @@ export function PhoneTakeoverSurface({
   return (
     <img
       src={frame.uri}
-      alt={t`Android emulator snapshot`}
+      alt={live ? t`Live screen` : t`Android emulator snapshot`}
       width={frame.width}
       height={frame.height}
       draggable={false}

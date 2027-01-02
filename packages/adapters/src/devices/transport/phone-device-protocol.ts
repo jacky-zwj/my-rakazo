@@ -34,7 +34,13 @@ export const phoneDeviceRequest = z.discriminatedUnion("method", [
   phoneDeviceBinding.extend({
     method: z.literal("phoneLive"),
     offer: z.string().min(1).max(64000),
+    fromHome: z.literal(true).optional(),
     generation: generation.optional(),
+  }),
+  phoneDeviceBinding.extend({
+    method: z.literal("phoneDisplayStream"),
+    generation: generation.optional(),
+    fromHome: z.literal(true).optional(),
   }),
   z.strictObject({ method: z.literal("phoneCatalog") }),
   phoneDeviceBinding.extend({ method: z.literal("phoneCheck") }),

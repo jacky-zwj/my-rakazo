@@ -25,6 +25,7 @@ export type PairedDeviceRequest = z.infer<typeof pairedDeviceRequest>;
 export function isPhoneDeviceRequest(request: PairedDeviceRequest): request is PhoneDeviceRequest {
   return (
     request.method === "phoneLive" ||
+    request.method === "phoneDisplayStream" ||
     request.method === "phoneCatalog" ||
     request.method === "phoneCheck" ||
     request.method === "phoneObserve" ||

@@ -1,8 +1,9 @@
 import { useLingui } from "@lingui/react/macro";
-import { usePhoneLive } from "@rakazo/chat-ui/phone-live-session";
+import { usePhoneLive, usePhoneLiveMode } from "@rakazo/chat-ui/phone-live-session";
 import { useRef, useState } from "react";
 import { View } from "react-native";
 import type { PhoneConnection } from "../../lib/computers/phone-control";
+import { PhoneTakeoverSurface } from "../cards/PhoneTakeoverSurface";
 import { NativeActionButton } from "../native/native-action-button";
 import { PhoneSnapshots } from "./phone-snapshots";
 import { PhoneButton, PhoneToolbar } from "./phone-toolbar";
@@ -16,26 +17,23 @@ export function PhoneProjection({
   botId: string;
 }) {
   const [snapshots, setSnapshots] = useState(false);
-  const [control, setControl] = useState(false);
-  const [attempt, setAttempt] = useState(0);
+  const mode = usePhoneLiveMode();
   if (snapshots)
     return (
       <PhoneSnapshots
         connection={connection}
         live={() => {
-          setControl(false);
+          mode.watch();
           setSnapshots(false);
         }}
       />
     );
   return (
     <Live
-      key={`${control}:${attempt}`}
+      key={mode.key}
       connection={connection}
       botId={botId}
-      control={control}
-      toggle={() => setControl(!control)}
-      retry={() => setAttempt(attempt + 1)}
+      mode={mode}
       snapshots={() => setSnapshots(true)}
     />
   );
@@ -43,28 +41,47 @@ export function PhoneProjection({
 function Live({
   connection,
   botId,
-  control,
-  toggle,
-  retry,
+  mode,
   snapshots,
 }: {
   connection: PhoneConnection;
   botId: string;
-  control: boolean;
-  toggle: () => void;
-  retry: () => void;
+  mode: ReturnType<typeof usePhoneLiveMode>;
   snapshots: () => void;
 }) {
   const { t } = useLingui();
 
   const keys = useRef<{ back: () => void; home: () => void }>(null);
-  const { status, ...session } = usePhoneLive((sdp, signal) =>
-    connection.live({ sdp, botId, control }, signal),
+  const { control, fromHome } = mode;
+  const { status, frame, act, ...session } = usePhoneLive(
+    (sdp, signal) =>
+      connection.live(
+        { ...(sdp === null ? { transport: "gateway" } : { sdp }), botId, control, fromHome },
+        signal,
+      ),
+    mode,
+    (frameId, generation, action, signal) =>
+      connection.applyLive({ frameId, generation, action }, signal),
   );
+  if (status === "failed") {
+    return <PhoneSnapshots connection={connection} live={mode.retry} liveUnavailable />;
+  }
   const active = status === "connecting" || status === "live";
   return (
     <View style={{ flex: 1 }}>
-      {active && (
+      {active && frame && (
+        <PhoneTakeoverSurface
+          fullscreen
+          live
+          frame={{
+            width: frame.width,
+            height: frame.height,
+            uri: "data:image/jpeg;base64," + frame.image,
+          }}
+          onAction={control ? act : undefined}
+        />
+      )}
+      {active && !mode.gateway && (
         <PhoneVideoDom
           ref={keys}
           {...session}
@@ -82,9 +99,13 @@ function Live({
       <PhoneToolbar
         status={
           status === "live"
-            ? undefined
+            ? mode.busyView
+              ? t`Phone in use. Viewing only.`
+              : undefined
             : status === "connecting"
-              ? t`Connecting to phone…`
+              ? session.answer
+                ? t`Waiting for phone video…`
+                : t`Connecting to phone…`
               : status === "busy"
                 ? t`Phone is in use`
                 : status === "projection_active"
@@ -98,30 +119,41 @@ function Live({
               accessibilityLabel={t`Phone back`}
               ios="arrow.uturn.backward"
               android="return-up-back-outline"
-              onPress={() => keys.current?.back()}
+              onPress={() => (mode.gateway ? void act({ kind: "back" }) : keys.current?.back())}
             />
             <PhoneButton
               accessibilityLabel={t`Phone home`}
               ios="house"
               android="home-outline"
-              onPress={() => keys.current?.home()}
+              onPress={() => (mode.gateway ? void act({ kind: "home" }) : keys.current?.home())}
             />
           </>
         )}
-        {(status === "live" || control) && (
+        {status === "live" && (
           <NativeActionButton
             label={control ? t`Release control` : t`Take control`}
             fill={false}
-            onPress={toggle}
+            onPress={mode.toggle}
           />
         )}
-        {!active && <NativeActionButton fill={false} label={t`Retry`} onPress={retry} />}
-        <PhoneButton
-          accessibilityLabel={t`Use snapshots`}
-          ios="photo"
-          android="image-outline"
-          onPress={snapshots}
-        />
+        {status === "projection_active" && (
+          <NativeActionButton
+            fill={false}
+            label={t`Take control from home screen`}
+            onPress={mode.takeFromHome}
+          />
+        )}
+        {!active && <NativeActionButton fill={false} label={t`Retry`} onPress={mode.retry} />}
+        {status !== "live" ? (
+          <NativeActionButton fill={false} label={t`Use snapshots`} onPress={snapshots} />
+        ) : (
+          <PhoneButton
+            accessibilityLabel={t`Use snapshots`}
+            ios="photo"
+            android="image-outline"
+            onPress={snapshots}
+          />
+        )}
       </PhoneToolbar>
     </View>
   );

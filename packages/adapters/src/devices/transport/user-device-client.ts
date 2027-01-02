@@ -340,7 +340,7 @@ function connectPairedDevice(options: UserDeviceClientOptions | PairedPhoneOptio
           const value = await phone(request, call.signal, connection);
           call.signal.throwIfAborted();
           if (
-            request.method === "phoneLive" &&
+            (request.method === "phoneLive" || request.method === "phoneDisplayStream") &&
             value &&
             typeof value === "object" &&
             Symbol.asyncIterator in value

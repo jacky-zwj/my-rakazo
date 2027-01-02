@@ -243,7 +243,7 @@ curl -fLO https://github.com/Genymobile/scrcpy/releases/download/v3.3.4/scrcpy-s
 echo '8588238c9a5a00aa542906b6ec7e6d5541d9ffb9b5d0f6e1bc0e365e2303079e  scrcpy-server-v3.3.4' | sha256sum -c -
 ```
 
-Open the phone in the web sidebar to watch its screen. Select **Take control** to tap, drag or use Android Back and Home. **Release control** returns to viewing. The browser needs a direct network path to the gateway's WebRTC ICE address. The live stream uses Android's H.264 encoder and caps the long edge at 960 pixels and motion at 30 frames per second.
+Open the phone in the web sidebar to watch its screen. Select **Take control** to tap, drag or use Android Back and Home. **Release control** returns to viewing. WebRTC uses Android’s H.264 encoder and caps the long edge at 960 pixels and motion at 30 frames per second. If the viewer cannot establish a direct media path, the web and mobile clients switch to display updates on the existing authenticated gateway connection. The fallback uses Android’s built-in screen recorder and sends up to 10 JPEG frames per second at a maximum long edge of 720 pixels. The paired gateway, API and viewer must all support this transport. Forward the phone-live HTTP response without buffering.
 
 ### USB phone
 

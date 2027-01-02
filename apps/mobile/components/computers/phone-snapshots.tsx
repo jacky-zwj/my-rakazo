@@ -13,7 +13,7 @@ import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import { errorText } from "../../lib/api/user-error";
 import type { PhoneConnection } from "../../lib/computers/phone-control";
-import { PhoneControlLost } from "../../lib/computers/phone-control";
+import { PhoneControlLost, PhoneProjectionBlocked } from "../../lib/computers/phone-control";
 import { useSave } from "../../lib/query/query";
 import { PhoneTakeoverSurface } from "../cards/PhoneTakeoverSurface";
 import { NativeActionButton } from "../native/native-action-button";
@@ -22,9 +22,11 @@ import { PhoneButton, PhoneToolbar } from "./phone-toolbar";
 export function PhoneSnapshots({
   connection,
   live,
+  liveUnavailable = false,
 }: {
   connection: PhoneConnection;
   live: () => void;
+  liveUnavailable?: boolean;
 }) {
   const { t } = useLingui();
   const takeover = usePhoneTakeover();
@@ -63,13 +65,19 @@ export function PhoneSnapshots({
   async function refresh() {
     if (held.current === null) return;
     setFrame(null);
-    const next = phoneTakeoverScreenFrame.parse(
-      await connection.json("phone-preview", {
-        generation: held.current,
-        bindingId: connection.bindingId,
-      }),
-    );
-    if (mounted.current) setFrame(next);
+    try {
+      const next = phoneTakeoverScreenFrame.parse(
+        await connection.json("phone-preview", {
+          generation: held.current,
+          bindingId: connection.bindingId,
+        }),
+      );
+      if (mounted.current) setFrame(next);
+    } catch (cause) {
+      if (cause instanceof PhoneProjectionBlocked && mounted.current)
+        await bestEffort("release the blocked phone preview", release());
+      throw cause;
+    }
   }
   async function open() {
     const response = await connection.json("phone-control", {
@@ -127,7 +135,9 @@ export function PhoneSnapshots({
           : phoneSnapshotUnavailable()
         : busy
           ? t`Loading…`
-          : undefined);
+          : liveUnavailable && !takeover.opened
+            ? t`Live phone screen unavailable`
+            : undefined);
   return (
     <View style={{ flex: 1 }}>
       {preview.frame.status === "ready" && (
@@ -160,7 +170,13 @@ export function PhoneSnapshots({
         )}
         <NativeActionButton
           fill={false}
-          label={takeover.opened ? t`Release control` : t`Take control`}
+          label={
+            takeover.opened
+              ? t`Release control`
+              : liveUnavailable
+                ? t`Take control with snapshots`
+                : t`Take control`
+          }
           disabled={busy}
           onPress={() => run(takeover.opened ? release : open)}
         />

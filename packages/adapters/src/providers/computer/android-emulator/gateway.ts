@@ -1,5 +1,9 @@
 import type { PhoneAction, PhoneActionResult } from "@rakazo/adapter-kit";
-import { phoneGatewayCatalog, phoneTakeoverScreenFrame } from "@rakazo/contracts";
+import {
+  phoneGatewayCatalog,
+  phoneTakeoverAction,
+  phoneTakeoverScreenFrame,
+} from "@rakazo/contracts";
 import { ClientError } from "@rakazo/core";
 import { bestEffort } from "@rakazo/logging";
 import type {
@@ -9,6 +13,7 @@ import type {
 import { phoneDeviceFrame } from "../../../devices/transport/phone-device-protocol.js";
 import type { AdbRunner, AndroidEmulatorTarget } from "./adb.js";
 import { createAndroidEmulatorDevice } from "./device.js";
+import type { DisplayInput } from "./display-stream.js";
 import type { LocationProvider, Spawn } from "./mock-location.js";
 import { checkAndroidEmulator } from "./probe.js";
 import { PHONE_TEXT_FIXTURE_COMPONENT } from "./text-fixture.js";
@@ -89,6 +94,7 @@ export function createAndroidEmulatorGateway(options: AndroidGatewayOptions) {
         anyApp?: boolean;
       }
     | undefined;
+  let displayInput: { input: DisplayInput; lease: Control; connection: symbol } | undefined;
   const foregroundApps = new Set([
     ...options.foregroundApps,
     ...(catalog ? [catalog.launcherPackage] : []),
@@ -225,7 +231,7 @@ export function createAndroidEmulatorGateway(options: AndroidGatewayOptions) {
         return refused("not_authorized");
       throw new PhoneGatewayRefusal("FORBIDDEN", "The phone is not bound to this bot and space");
     }
-    if (request.method === "phoneLive") {
+    if (request.method === "phoneLive" || request.method === "phoneDisplayStream") {
       const lease = control;
       const currentManual = () => {
         return (
@@ -242,8 +248,23 @@ export function createAndroidEmulatorGateway(options: AndroidGatewayOptions) {
         request.generation === undefined
           ? signal
           : AbortSignal.any([signal, controlLifetime.signal]);
+      if (request.method === "phoneDisplayStream") {
+        const { displayStream } = await import("./display-stream.js");
+        let bound: DisplayInput | undefined;
+        return displayStream(
+          target,
+          lifetime,
+          (input) => {
+            if (input) displayInput = { input, lease, connection };
+            else if (bound && displayInput?.input === bound) displayInput = undefined;
+            bound = input;
+          },
+          canControl,
+          request.fromHome,
+        );
+      }
       const { liveScreen } = await import("./live-screen.js");
-      return liveScreen(target, request.offer, lifetime, canControl);
+      return liveScreen(target, request.offer, lifetime, canControl, request.fromHome);
     }
     if (request.method === "phoneControl") return manualControl(request, scope, signal);
     if (request.method === "phoneManualApply") {
@@ -254,6 +275,23 @@ export function createAndroidEmulatorGateway(options: AndroidGatewayOptions) {
         manual.scope !== scope
       )
         return refused("not_authorized");
+      if (
+        !request.runId &&
+        !request.approvalEffectId &&
+        displayInput?.input.id === request.frameId &&
+        displayInput.lease === manual &&
+        displayInput.connection === connection
+      ) {
+        const { input } = displayInput;
+        const action = phoneTakeoverAction.safeParse(request.action).data;
+        if (!action) return refused("unsupported_action");
+        if (active) return refused("busy");
+        return onDevice(async () =>
+          (await input.apply(action, signal))
+            ? { status: "applied" as const }
+            : refused("not_authorized"),
+        );
+      }
       return applyObserved(
         request.frameId,
         request.action,

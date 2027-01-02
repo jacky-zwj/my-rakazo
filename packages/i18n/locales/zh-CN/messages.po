@@ -20317,3 +20317,48 @@ msgstr "请先退出被控手机上的投屏页面，再重试。"
 
 msgid "Live screen"
 msgstr "实时投屏"
+
+msgid "Take control from home screen"
+msgstr "回到被控手机桌面并接管"
+
+msgid "Phone in use. Viewing only."
+msgstr "手机正被占用，当前仅可观看。"
+
+msgid "Release control"
+msgstr "释放控制权"
+
+msgid "Phone is in use"
+msgstr "手机正被占用"
+
+msgid "Phone back"
+msgstr "被控手机返回"
+
+msgid "Phone home"
+msgstr "被控手机主页"
+
+msgid "Connecting to phone…"
+msgstr "正在连接手机…"
+
+msgid "Live phone screen unavailable"
+msgstr "实时投屏不可用"
+
+msgid "Phone unavailable"
+msgstr "手机不可用"
+
+msgid "Use snapshots"
+msgstr "使用快照"
+
+msgid "Bound apps"
+msgstr "已绑定应用"
+
+msgid "Refresh snapshot"
+msgstr "刷新快照"
+
+msgid "Control phone here"
+msgstr "在此控制手机"
+
+msgid "Waiting for phone video…"
+msgstr "已收到连接应答，正在等待手机画面…"
+
+msgid "Take control with snapshots"
+msgstr "用快照接管"

@@ -59,7 +59,7 @@ function pixels(point: PhonePoint, frame: Pick<PhoneObservation, "width" | "heig
   ];
 }
 
-function commandFor(
+export function commandFor(
   action: PhoneAction,
   frame: Pick<PhoneObservation, "width" | "height">,
   apps: ReadonlyMap<string, string>,

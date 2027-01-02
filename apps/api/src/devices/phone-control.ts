@@ -35,6 +35,7 @@ export function mountPhoneControlRoutes(
     devices: Pick<
       UserDevices,
       | "phoneLive"
+      | "phoneDisplayStream"
       | "projectionBinding"
       | "setPhoneManualControl"
       | "phoneManualPreview"
@@ -55,14 +56,18 @@ export function mountPhoneControlRoutes(
     if (!actor) return c.body(null, 401);
     const deviceId = c.req.param("deviceId");
     const body = await readBoundedBody(request, 65536);
+    const base = z.strictObject({
+      control: z.boolean(),
+      fromHome: z.literal(true).optional(),
+      botId: z.string().min(1).max(256),
+    });
     const offer = z
-      .strictObject({
-        sdp: z.string().min(1).max(64000),
-        control: z.boolean(),
-        botId: z.string().min(1).max(256),
-      })
+      .union([
+        base.extend({ sdp: z.string().min(1).max(64000) }),
+        base.extend({ transport: z.literal("gateway") }),
+      ])
       .safeParse(parseJson(body ?? ""));
-    if (!offer.success) return c.body(null, 400);
+    if (!offer.success || (offer.data.fromHome && !offer.data.control)) return c.body(null, 400);
     const binding = await deps.devices.projectionBinding(actor.userId, deviceId);
     if (!binding || binding.botId !== offer.data.botId) return c.body(null, 404);
     const target = { ...binding, userId: actor.userId, deviceId };
@@ -73,7 +78,8 @@ export function mountPhoneControlRoutes(
         })
       : undefined;
     if (offer.data.control && !held) return c.body(null, 409);
-    c.header("Cache-Control", "no-store");
+    c.header("Cache-Control", "no-store, no-transform");
+    c.header("X-Accel-Buffering", "no");
     return streamText(c, async (stream) => {
       const stop = new AbortController();
       stream.onAbort(() => stop.abort());
@@ -105,13 +111,25 @@ export function mountPhoneControlRoutes(
         )
           throw new Error("Phone control unavailable");
         timer = setTimeout(keepAlive, 8000);
-        for await (const sdp of deps.devices.phoneLive(
-          target,
-          offer.data.sdp,
-          held?.generation,
-          signal,
-        )) {
-          await stream.writeln(JSON.stringify({ sdp }));
+        if ("sdp" in offer.data) {
+          for await (const sdp of deps.devices.phoneLive(
+            target,
+            offer.data.sdp,
+            held?.generation,
+            signal,
+            offer.data.fromHome,
+          )) {
+            await stream.writeln(JSON.stringify({ sdp }));
+          }
+        } else {
+          for await (const frame of deps.devices.phoneDisplayStream(
+            target,
+            held?.generation,
+            signal,
+            offer.data.fromHome,
+          )) {
+            await stream.writeln(JSON.stringify({ frame, generation: held?.generation }));
+          }
         }
       } catch (cause) {
         if (!signal.aborted) {

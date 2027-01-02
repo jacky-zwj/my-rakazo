@@ -1,5 +1,5 @@
 import type { PointerEvent, Ref } from "react";
-import { useEffect, useImperativeHandle, useRef } from "react";
+import { useEffect, useImperativeHandle, useRef, useState } from "react";
 
 export type PhoneLiveKeys = { key: (key: "back" | "home") => void };
 export type PhoneVideoProps = {
@@ -21,6 +21,7 @@ export function PhoneVideo({
   const peer = useRef<RTCPeerConnection | null>(null);
   const finger = useRef<number | null>(null);
   const playing = useRef(false);
+  const [needsGesture, setNeedsGesture] = useState(false);
   const callbacks = useRef({ offer, report });
   callbacks.current = { offer, report };
   function ready() {
@@ -40,6 +41,7 @@ export function PhoneVideo({
   useEffect(() => {
     const screen = video.current;
     let closed = false;
+    let frameCallback: number | undefined;
     let startupTimer: ReturnType<typeof setTimeout> | undefined;
     async function connect(retryCodecDiscovery = true): Promise<void> {
       const session = new RTCPeerConnection({ iceServers: [] });
@@ -62,7 +64,24 @@ export function PhoneVideo({
       session.addTransceiver("video", { direction: "recvonly" });
       session.ontrack = ({ track, receiver }) => {
         if ("jitterBufferTarget" in receiver) receiver.jitterBufferTarget = 0;
-        if (!closed && screen) screen.srcObject = new MediaStream([track]);
+        if (closed || peer.current !== session || !screen || track.kind !== "video") return;
+        screen.muted = true;
+        screen.srcObject = new MediaStream([track]);
+        if (typeof screen.requestVideoFrameCallback === "function") {
+          frameCallback = screen.requestVideoFrameCallback(() => {
+            if (closed || peer.current !== session) return;
+            playing.current = true;
+            ready();
+          });
+        }
+        void screen.play().catch((error: unknown) => {
+          if (closed || peer.current !== session) return;
+          if (error instanceof DOMException && error.name === "NotAllowedError") {
+            setNeedsGesture(true);
+          } else {
+            fail();
+          }
+        });
       };
       const offer = await session.createOffer();
       if (closed) return;
@@ -77,19 +96,31 @@ export function PhoneVideo({
         }, 1000);
         return;
       }
-      // Signaling sends one offer. Include the candidates gathered on this network.
+      // This endpoint accepts a single offer. Sending before the first ICE candidate
+      // arrives permanently drops every local route from that offer.
+      let sent = false;
       const send = () => {
+        if (closed || sent || peer.current !== session) return;
+        const sdp = session.localDescription?.sdp;
+        if (!sdp || !/^a=candidate:/m.test(sdp)) {
+          if (session.iceGatheringState === "complete") fail();
+          return;
+        }
+        sent = true;
         clearTimeout(startupTimer);
         session.onicegatheringstatechange = null;
-        const sdp = session.localDescription?.sdp;
-        if (!closed && sdp) void callbacks.current.offer(sdp);
+        session.onicecandidate = null;
+        void callbacks.current.offer(sdp);
       };
       if (session.iceGatheringState === "complete") send();
       else {
         session.onicegatheringstatechange = () => {
           if (session.iceGatheringState === "complete") send();
         };
-        startupTimer = setTimeout(send, 1500);
+        startupTimer = setTimeout(() => {
+          session.onicecandidate = send;
+          send();
+        }, 1500);
       }
     }
     function unavailable() {
@@ -99,6 +130,7 @@ export function PhoneVideo({
     return () => {
       closed = true;
       clearTimeout(startupTimer);
+      if (frameCallback !== undefined) screen?.cancelVideoFrameCallback(frameCallback);
       playing.current = false;
       input.current = null;
       finger.current = null;
@@ -154,10 +186,19 @@ export function PhoneVideo({
   return (
     <video
       ref={video}
-      onPlaying={() => {
-        playing.current = true;
-        ready();
+      onPlaying={({ currentTarget }) => {
+        setNeedsGesture(false);
+        if (
+          typeof currentTarget.requestVideoFrameCallback !== "function" &&
+          currentTarget.videoWidth > 0 &&
+          currentTarget.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
+        ) {
+          playing.current = true;
+          ready();
+        }
       }}
+      controls={needsGesture}
+      poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
       autoPlay
       muted
       playsInline

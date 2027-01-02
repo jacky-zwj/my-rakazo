@@ -15,6 +15,7 @@ import type {
 import {
   PAIRED_DEVICE_KIND,
   phoneActionResult,
+  phoneDisplayFrame,
   phoneGatewayCatalog,
   phoneTakeoverScreenFrame,
   USER_DEVICE_CONNECT_PATH,
@@ -645,16 +646,34 @@ export class UserDevices implements UserDeviceGateway {
     return readEmulatorCheckBinding(this.deps.prisma, userId, deviceId);
   }
 
+  async *phoneDisplayStream(
+    target: PhoneControlTarget,
+    generation: number | undefined,
+    signal: AbortSignal,
+    fromHome?: true,
+  ) {
+    const { userId, deviceId, ...binding } = target;
+    for await (const value of this.pairedRequest(
+      userId,
+      { ...binding, method: "phoneDisplayStream", generation, ...(fromHome && { fromHome }) },
+      signal,
+      deviceId,
+    )) {
+      yield phoneDisplayFrame.parse(value);
+    }
+  }
+
   async *phoneLive(
     target: PhoneControlTarget,
     offer: string,
     generation: number | undefined,
     signal: AbortSignal,
+    fromHome?: true,
   ) {
     const { userId, deviceId, ...binding } = target;
     for await (const value of this.pairedRequest(
       userId,
-      { ...binding, method: "phoneLive", offer, generation },
+      { ...binding, method: "phoneLive", offer, generation, ...(fromHome && { fromHome }) },
       signal,
       deviceId,
     )) {
@@ -871,7 +890,9 @@ export class UserDevices implements UserDeviceGateway {
     if (!route)
       throw new UserDeviceOfflineError(phone ? "The paired phone gateway is offline" : undefined);
     const deadline =
-      request.method === "browserEgress" || request.method === "phoneLive"
+      request.method === "browserEgress" ||
+      request.method === "phoneLive" ||
+      request.method === "phoneDisplayStream"
         ? signal
         : deadlineSignal(phone ? 45_000 : hostComputerDeadlineMs(request), signal);
     const target = { deviceId: route.deviceId, userId, connectionId: route.connectionId };

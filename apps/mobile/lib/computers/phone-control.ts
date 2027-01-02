@@ -6,6 +6,7 @@ import { captureApiRequestContext, rejectAccountSession } from "../api/api";
 import { serverHeaders } from "../api/server-headers";
 
 export class PhoneControlLost extends Error {}
+export class PhoneProjectionBlocked extends Error {}
 
 /** Pin every request, including a late release, to the account and server that opened the phone. */
 export async function phoneConnection(deviceId: string, bindingId: string) {
@@ -30,6 +31,7 @@ export async function phoneConnection(deviceId: string, bindingId: string) {
   return {
     bindingId,
     live: (body: object, signal: AbortSignal) => post("phone-live", body, signal),
+    applyLive: (body: object, signal: AbortSignal) => post("phone-apply", body, signal),
     async json(path: "phone-control" | "phone-preview" | "phone-apply", body: object) {
       const timeout = requestDeadline(30_000, t`Phone unavailable`);
       try {
@@ -53,7 +55,9 @@ export async function phoneConnection(deviceId: string, bindingId: string) {
             "error" in result &&
             result.error === PHONE_PROJECTION_ACTIVE
           )
-            throw new Error(t`Close the projection on the target phone, then try again.`);
+            throw new PhoneProjectionBlocked(
+              t`Close the projection on the target phone, then try again.`,
+            );
           throw new Error(
             result &&
               typeof result === "object" &&
